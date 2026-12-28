@@ -31,6 +31,7 @@ ln -s "$PWD/dist/src/cli.js" "$HOME/.local/bin/lmtp"
 
 - **联网搜索**首次查询时会安装内置 SearXNG，查询内容可能发送给外部搜索引擎。**Gortex** 首次使用时会下载代码索引工具。[配置指南](docs/settings.zh-CN.md)列出了运行条件和关闭方法。
 - **子代理**支持共享目录、只读审查和独立 Git 工作树。使用 `/tasks` 查看进度。命令和扩展拥有当前用户的文件访问权限。请在可信项目中运行 lmtp。
+- **[本地插件](docs/settings.zh-CN.md#本地插件)** 支持异步提问、定时检查、终端与浏览器验证和技能创建。在 `/settings` 中可以分别关闭。
 - **[pstack](docs/settings.zh-CN.md#pstack)** 默认开启。输入 `/poteto-mode <任务>` 或 `/poteto-help` 即可使用，首次调用时下载插件。
 - **记忆**默认关闭。要启用它，请在 Git 仓库的具名分支上按[分支记忆指南](docs/memory.zh-CN.md)操作。
 

@@ -55,14 +55,40 @@
 
 **Gortex** 需要 Git 工作树和 tar。首次使用时，lmtp 会下载并校验适用于 Linux 或 macOS 的 amd64 或 arm64 版 [Gortex](https://github.com/zzet/gortex)。结果过时时，可查看 **Service and index status** 或选择 **Refresh index**。会话结束后守护进程可能继续运行。
 
+## 本地插件
+
+四个插件默认开启，独立于 pstack。在 `/settings` 选择对应插件并切换 Enabled，重启生效。关闭插件不会删除数据。`LMTP_HOME` 默认为 `~/.lmtp`。
+
+### AskUser
+
+主代理可以用 `ask_user` 批量提问并继续其他工作。用方向键选项、空格多选、Enter 进入下一题，复核后再按 Enter 提交。Other 支持自填，Ctrl+B 回到上题。Esc 收起后可用 `/questions` 重新打开。未提交的草稿会重置，待答问题保留。推荐项需要明确选择。
+
+模型可用 `list_questions` 和 `wait_for_answer` 查看或等待答案。传入 `task_id` 可让主代理任务进入 `waiting_input`，传入 `agent_id` 可将答案转给活动子代理。子代理通过主代理转问。非 TUI 模式不自动作答。请勿用问卷传递密钥或代替操作授权。
+
+### Loop
+
+在终端执行 `/loop 10m 检查测试状态，全部通过后结束`。首次空闲时运行，间隔支持 s、m、h、d，最短 10 秒。运行时会调用模型，可能产生费用。用 `/loop list` 查看 ID，再用 `/loop pause loop-1`、`/loop resume loop-1` 或 `/loop cancel loop-1` 管理。暂停与取消阻止后续触发，不中断正在执行的操作。
+
+模型可用 `loop_create` 设置 `until` 和 `max_runs`。模型负责验证结束条件并调用 `loop_complete`。忙碌时合并重复触发，循环有待答问题时暂停推进。连续三次模型错误后暂停。退出或切换会话时停止，重新打开原会话后手动继续，不补跑。问卷答案和循环提示词按会话保存在 `sessions/<仓库>/<会话>.sqlite`，内容可读。
+
+### TeamKit
+
+`/control-cli`、`/control-ui` 和 `/deslop` 提供终端操作、浏览器验证和代码清理指引。首次使用与 pstack 共用 `plugins/cache/` 下校验过的 GitHub 归档，适配副本位于 `plugins/team-kit/`。需要 tar，验证工具优先使用本机已有依赖。用 `node "$LMTP_TEAM_KIT/control-ui.mjs" http://127.0.0.1:3000 /path/to/chromium` 在 lmtp 的 Shell 中采集本地网页的 PNG 和辅助功能树。临时浏览器配置在结束后清理，证据保存在 `$LMTP_WORKSPACE/artifacts/`。
+
+### Skill Creator
+
+`/create-skill 为当前应用创建一个表单验证技能` 会指导模型使用 `save_skill`。默认写入 `$LMTP_WORKSPACE/skills/<名称>/`，明确指定全局时写入 `$LMTP_HOME/agent/skills/`。用 `/skills-list`、`/skill-check <名称> [--global]` 和 `/skill:<名称>` 列出、校验和运行技能。创建后可立即按名称调用，`/reload` 刷新菜单。
+
+更新前用 `check_skill` 取得当前版本。工具会校验名称、描述、相对链接及文件边界，保留未指定的文件，并将旧版本备份到 `plugins/skill-creator/backups/`。原 `pstack/workspaces/<id>/skills/` 下无重名项自动迁移，重名的原文件保留在旧位置。
+
 ## pstack
 
-[pstack 0.15.51](https://github.com/cursor/plugins/tree/3f7f415a493a0d5d42c8a178469f0146e8e7f6a1/pstack) 默认开启。在 `/settings` 中切换 **pstack → Enabled**，重启 lmtp 后生效。关闭后保留文件，不再加载插件命令和生成的技能。已有聊天记录不变。
+[pstack 0.15.51](https://github.com/cursor/plugins/tree/3f7f415a493a0d5d42c8a178469f0146e8e7f6a1/pstack) 默认开启。在 `/settings` 中切换 **pstack → Enabled**，重启 lmtp 后生效。关闭后保留文件并停止加载 pstack 命令。开启 Skill Creator 时仍可使用仓库专属技能。已有聊天记录不变。
 
 - 用 `/poteto-mode <任务>` 启用工作流程，也可单独调用 `/architect`、`/swarm`、`/create-verification-skill`、`/setup-benny` 等技能。打印模式示例为 `lmtp -p '/poteto-mode 解释这个仓库'`。
 - 首次调用时，lmtp 从 GitHub 下载固定版本的归档，校验 SHA-256 后使用 tar 将 pstack 解压到 `$LMTP_HOME/pstack/`。其中包含技能、代理指引、脚本、参考资料、Benny 模板和 MIT 许可证。
 - 委派任务沿用 **Subagents** 的并发限制，各角色可以单独配置模型和推理等级。lmtp 不提供 Cursor 云服务和自动调度。Benny 流程需要手动运行，并依赖相应的外部集成。
-- 生成的技能、验证记录和配置统一放在 `$LMTP_PSTACK`。lmtp 将其设为 `$LMTP_HOME/pstack/workspaces/<id>`。同一仓库的工作树共享此目录，非 Git 项目按工作目录隔离。将技能保存到其中的 `skills/<名称>/SKILL.md`，执行 `/reload` 后可用 `/skill:<名称>` 调用。适配层会拦截 write 和 edit 工具向项目内常见插件路径写入的请求，Shell 命令仍拥有当前用户的文件权限。
+- 生成的技能、验证记录和配置统一放在 `$LMTP_PSTACK`。lmtp 将其设为 `$LMTP_HOME/workspaces/<id>`。同一仓库的工作树共享此目录，非 Git 项目按工作目录隔离。将技能保存到其中的 `skills/<名称>/SKILL.md`，执行 `/reload` 后可用 `/skill:<名称>` 调用。适配层会拦截 write 和 edit 工具向项目内常见插件路径写入的请求，Shell 命令仍拥有当前用户的文件权限。
 
 ## 上下文压缩
 

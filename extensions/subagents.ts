@@ -1,3 +1,4 @@
+import type { Activity } from '../src/session-data.js'
 import { existsSync } from 'node:fs'
 import { getSupportedThinkingLevels } from '@earendil-works/pi-ai/compat'
 import { roles, modes } from '../src/roles.js'
@@ -23,10 +24,17 @@ import { memory } from './memory.js'
 import { gortex } from './gortex.js'
 
 type Worker = Assignment & { session?: AgentSession; ctx: ExtensionContext }
-export function subagents(pi: ExtensionAPI, cfg: Config) {
+export function subagents(pi: ExtensionAPI, cfg: Config, activity: Activity) {
   const workers = new Map<string, Worker>()
   const inbox: { id: string; message: string }[] = []
   const tasks = taskTools(pi, cfg)
+  activity.tasks = tasks
+  async function deliver(id: string, message: string) {
+    const w = get(id)
+    if (w.status === 'running') await w.session!.steer(message)
+    else launch(w, message)
+  }
+  activity.deliver = deliver
   function persist(w: Worker, claim = false) {
     const { session, ctx, ...a } = w
     tasks.db(ctx).record({ ...a, file: session?.sessionManager.getSessionFile() ?? a.file }, claim)
@@ -189,7 +197,8 @@ export function subagents(pi: ExtensionAPI, cfg: Config) {
           child.registerTool({
             name: 'send_message',
             label: 'Message master',
-            description: 'Report progress or a blocker to the parent.',
+            description:
+              'Report progress or questions to the parent. The parent decides whether to involve the user.',
             parameters: Type.Object({ message: Type.String() }),
             async execute(_, p) {
               if (w.task_id) {
@@ -344,9 +353,7 @@ export function subagents(pi: ExtensionAPI, cfg: Config) {
     description: 'Steer a running agent or resume a finished agent.',
     parameters: Type.Object({ id: Type.String(), message: Type.String() }),
     async execute(_, p) {
-      const w = get(p.id)
-      if (w.status === 'running') await w.session!.steer(p.message)
-      else launch(w, p.message)
+      await deliver(p.id, p.message)
       return result('Sent')
     },
   })

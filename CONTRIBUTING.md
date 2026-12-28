@@ -19,6 +19,9 @@ npm test
 
 | Command | Requirements |
 | --- | --- |
+| `npm run test:plugins` | Real upstream resources and mock models. Append `-- /path/to/archive.tar.gz` for offline use, otherwise it downloads the pinned archive from GitHub. |
+| `npm run test:terminal` | Unix, Python 3 and PTY. Uses the mock provider for async questions and a real 10-second loop. |
+| `npm run test:ui -- /path/to/chromium` | Local Chromium and a loopback port. Checks screenshot, accessibility tree and private profile cleanup. |
 | `npm run test:memory` | Real Hindsight and embedded PostgreSQL with temporary data and a mock provider. Requires [memory dependencies](docs/memory.md). |
 | `npm run test:bili` | Bundled Bili and a local loopback port. |
 | `npm run test:gortex` | Gortex, a temporary Unix socket and a separate index. |

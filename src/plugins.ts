@@ -42,7 +42,7 @@ export async function plugins(cfg: Config, showStartup = true): Promise<InlineEx
     },
     'Settings, Memory',
   )
-  add('Subagents', (pi) => subagents(pi, cfg))
+  add('Subagents', (pi) => subagents(pi, cfg, activity))
   add('Gortex', gortex)
   if (cfg.teamKit) add('TeamKit', teamKit)
   if (cfg.skillCreator) add('Skill Creator', skillCreator)

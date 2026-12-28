@@ -2,7 +2,6 @@ import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-a
 import { Input, matchesKey, truncateToWidth, wrapTextWithAnsi } from '@earendil-works/pi-tui'
 import { Type } from 'typebox'
 import { result } from '../src/common.js'
-import { Tasks } from '../src/tasks.js'
 import { records, type Activity } from '../src/session-data.js'
 
 const question = Type.Object({
@@ -27,6 +26,7 @@ type Batch = {
   answers?: Answer[]
   loop?: string
   task_id?: string
+  agent_id?: string
   previous?: string
 }
 const clean = (s: string) => s.replace(/[\x00-\x1f\x7f-\x9f]/g, ' ')
@@ -62,7 +62,8 @@ export function form(batch: Batch, done: (a?: Answer[]) => void, draw: () => voi
       editor?.invalidate()
     },
     handleInput(key: string) {
-      if (matchesKey(key, 'escape')) {
+      if (matchesKey(key, 'ctrl+b') && index > 0) move(index - 1)
+      else if (matchesKey(key, 'escape')) {
         if (editor && current().type !== 'text') editor = undefined
         else return done()
       } else if (editor) editor.handleInput(key)
@@ -106,7 +107,7 @@ export function form(batch: Batch, done: (a?: Answer[]) => void, draw: () => voi
       } else {
         const q = current()
         lines.push(...wrapTextWithAnsi(clean(q.question), Math.max(1, width)))
-        if (editor) lines.push(...editor.render(width), 'Enter Save · Esc Back/Hide')
+        if (editor) lines.push(...editor.render(width), 'Enter Save · Ctrl+B Back · Esc Hide')
         else {
           const options = choices()
           ;[
@@ -144,17 +145,15 @@ export function questions(pi: ExtensionAPI, activity: Activity) {
   }
   function task(ctx: ExtensionContext, b: Batch) {
     if (!b.task_id) return
-    const tasks = new Tasks(ctx.cwd, ctx.sessionManager.getSessionId())
-    try {
-      const t = tasks.get(b.task_id)
-      if (!b.answers) {
-        if (!['pending', 'running', 'blocked'].includes(t.status)) throw Error('Task cannot wait for input')
-        b.previous = t.status
-        tasks.update({ id: t.id, status: 'waiting_input' })
-      } else if (t.status === 'waiting_input') tasks.update({ id: t.id, status: b.previous })
-    } finally {
-      tasks.db.close()
-    }
+    if (!activity.tasks) throw Error('Task store unavailable')
+    const tasks = activity.tasks.db(ctx)
+    const t = tasks.get(b.task_id)
+    if (!b.answers) {
+      if (!['pending', 'running', 'blocked'].includes(t.status)) throw Error('Task cannot wait for input')
+      b.previous = t.status
+      tasks.update({ id: t.id, status: 'waiting_input' })
+    } else if (t.status === 'waiting_input') tasks.update({ id: t.id, status: b.previous })
+    activity.tasks.refresh(ctx)
   }
   function show(ctx: ExtensionContext) {
     if (hide) return
@@ -176,7 +175,7 @@ export function questions(pi: ExtensionAPI, activity: Activity) {
         },
         { overlay: true, overlayOptions: { width: '85%', maxHeight: '90%' } },
       )
-      .then((answers) => {
+      .then(async (answers) => {
         if (closed) return
         hide = undefined
         if (!answers) return
@@ -188,15 +187,30 @@ export function questions(pi: ExtensionAPI, activity: Activity) {
           ctx.ui.notify(String(e), 'warning')
         }
         status(ctx)
-        const text = JSON.stringify({ id: b.id, questions: b.questions, answers })
+        if (b.loop && !pending().some((q) => q.loop === b.loop)) activity.waiting.delete(b.loop)
+        const text = JSON.stringify({
+          id: b.id,
+          agent_id: b.agent_id,
+          loop: b.loop,
+          questions: b.questions,
+          answers,
+        })
+        let forwarded = false
+        if (b.agent_id && activity.deliver) {
+          try {
+            await activity.deliver(b.agent_id, text)
+            forwarded = true
+          } catch {
+            ctx.ui.notify('Worker unavailable. Returning the answer to the parent.', 'warning')
+          }
+        }
         const waiter = waiters.get(b.id)
-        if (waiter) waiter(text)
-        else
+        if (waiter) waiter(forwarded ? 'Answer delivered to ' + b.agent_id : text)
+        else if (!forwarded)
           pi.sendMessage(
             { customType: 'lmtp-answer', content: text, display: true },
             { deliverAs: 'followUp', triggerTurn: true },
           )
-        if (b.loop && !pending().some((q) => q.loop === b.loop)) activity.waiting.delete(b.loop)
         if (pending().length) show(ctx)
       })
       .catch((e) => {
@@ -227,10 +241,11 @@ export function questions(pi: ExtensionAPI, activity: Activity) {
     name: 'ask_user',
     label: 'Ask user',
     description:
-      'Ask a batch asynchronously for real preferences, never credentials or permissions. Continue independent work. Answers arrive automatically. If nothing remains, wait_for_answer. Pass task_id for your own pending task.',
+      'Ask a batch asynchronously for real preferences, never credentials or permissions. Continue independent work. Answers arrive automatically. If nothing remains, wait_for_answer. Pass task_id for your own pending task. For a worker question, pass agent_id to forward the answer to that active worker.',
     parameters: Type.Object({
       questions: Type.Array(question, { minItems: 1, maxItems: 8 }),
       task_id: Type.Optional(Type.String()),
+      agent_id: Type.Optional(Type.String()),
     }),
     async execute(_, p, s, u, ctx) {
       if (!ctx.hasUI || ctx.mode !== 'tui') return result('Interaction unavailable. No answer.')
@@ -243,6 +258,7 @@ export function questions(pi: ExtensionAPI, activity: Activity) {
         (b) =>
           b.loop === activity.loop &&
           b.task_id === p.task_id &&
+          b.agent_id === p.agent_id &&
           JSON.stringify(b.questions) === JSON.stringify(p.questions),
       )
       if (existing) return result(existing.id)

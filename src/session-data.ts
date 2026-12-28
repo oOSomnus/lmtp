@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent'
 import { dir } from './home.js'
+import type { taskTools } from '../extensions/tasks.js'
 import { repositoryId } from './worktrees.js'
 
 // Each extension owns its connection. Both tables live in the same session file.
@@ -35,4 +36,9 @@ export function records<T extends { id: string }>(table: 'questions' | 'loops') 
     },
   }
 }
-export type Activity = { loop?: string; waiting: Set<string> }
+export type Activity = {
+  loop?: string
+  waiting: Set<string>
+  tasks?: ReturnType<typeof taskTools>
+  deliver?: (id: string, text: string) => Promise<void>
+}

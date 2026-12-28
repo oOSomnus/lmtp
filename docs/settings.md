@@ -55,14 +55,40 @@ Task and worker records live in `$LMTP_HOME/tasks/<repo>/<session>.sqlite`, tran
 
 **Gortex** requires a Git worktree and tar. On first use, lmtp downloads and checks a [Gortex](https://github.com/zzet/gortex) binary for Linux or macOS on amd64 or arm64. Check **Service and index status** or choose **Refresh index** if results are stale. The daemon can outlive a session.
 
+## Local plugins
+
+Each plugin is enabled by default and works independently of pstack. Toggle **Enabled** in its `/settings` group and restart. Disabling a plugin retains its data. Paths are relative to `LMTP_HOME`, normally `~/.lmtp`.
+
+### AskUser
+
+The parent can call `ask_user` and continue independent work. Use arrows to navigate, Space to toggle multiple choices, Enter to advance and Enter again to submit the review. Other accepts free text. Ctrl+B goes back. Esc hides the form and resets draft answers. Reopen outstanding questions with `/questions`. Recommendations require an explicit choice.
+
+Agents can use `list_questions` or `wait_for_answer`. Pass `task_id` to mark a parent task as `waiting_input`, or `agent_id` to route an answer to an active worker through the parent. Noninteractive modes never select answers. Keep credentials and permission decisions out of questionnaires.
+
+### Loop
+
+Try `/loop 10m Check tests until all pass`. The first check runs when idle. Use s, m, h or d with a minimum of 10 seconds. Checks use model calls and can incur charges. Use `/loop list`, `/loop pause loop-1`, `/loop resume loop-1` and `/loop cancel loop-1`. Pause and cancel prevent future checks and leave running operations alone.
+
+Models can set `until` and `max_runs` with `loop_create`. The model verifies the condition and calls `loop_complete`. Busy ticks coalesce. Pending questions suspend the associated loop. Three consecutive model errors pause it. On exit or session switch, checks stop. Resume manually in the original session, without replaying missed runs. Answers and prompts are readable in `sessions/<repo>/<session>.sqlite`.
+
+### TeamKit
+
+Use `/control-cli`, `/control-ui` and `/deslop` for terminal, browser and cleanup guidance. TeamKit shares the verified GitHub archive in `plugins/cache/` with pstack. Adapted copies live in `plugins/team-kit/`. Installation requires tar. Reuse existing local testing tools. From lmtp’s shell, run `node "$LMTP_TEAM_KIT/control-ui.mjs" http://127.0.0.1:3000 /path/to/chromium` to capture a loopback page. The browser uses a disposable profile. PNG and accessibility evidence stays in `$LMTP_WORKSPACE/artifacts/`.
+
+### Skill Creator
+
+Try `/create-skill Create a form verification skill for this app`. The model uses `save_skill`, targeting `$LMTP_WORKSPACE/skills/<name>/` by default or `$LMTP_HOME/agent/skills/` for explicit global requests. List with `/skills-list`, validate with `/skill-check <name> [--global]` and run immediately with `/skill:<name>`. Use `/reload` to refresh menus.
+
+Use `check_skill` for the current revision before updating. The tool validates names, descriptions, relative links and file boundaries, preserves unlisted files, and backs up previous versions in `plugins/skill-creator/backups/`. Nonconflicting skills migrate from `pstack/workspaces/<id>/skills/`. Conflicts leave the original at its old path.
+
 ## pstack
 
-[pstack 0.15.51](https://github.com/cursor/plugins/tree/3f7f415a493a0d5d42c8a178469f0146e8e7f6a1/pstack) is enabled by default. Toggle **pstack → Enabled** in `/settings` and restart lmtp. Disabling it keeps the files and stops loading the commands and generated skills. Existing chat history stays intact.
+[pstack 0.15.51](https://github.com/cursor/plugins/tree/3f7f415a493a0d5d42c8a178469f0146e8e7f6a1/pstack) is enabled by default. Toggle **pstack → Enabled** in `/settings` and restart lmtp. Disabling it keeps the files and removes pstack commands. Workspace skills remain available when Skill Creator is enabled. Existing chat history stays intact.
 
 - Run `/poteto-mode <task>` to use the playbooks. You can also call individual skills such as `/architect`, `/swarm`, `/create-verification-skill` and `/setup-benny`. Print mode accepts `lmtp -p '/poteto-mode explain this repository'`.
 - On first use lmtp downloads a pinned GitHub archive, verifies SHA-256 and extracts pstack with tar under `$LMTP_HOME/pstack/`. The package includes the skills, agent briefs, scripts, references, Benny templates and MIT license.
 - lmtp routes delegation through **Subagents**. Roles can override model and effort within the shared concurrency limit. Cursor cloud services and scheduling are unavailable. Run Benny workflows manually with the required integrations.
-- Generated skills, evidence and configuration belong under `$LMTP_PSTACK`, which lmtp sets to `$LMTP_HOME/pstack/workspaces/<id>`. Git worktrees of one repository share this directory. Outside Git, each working directory gets its own. Save skills at `skills/<name>/SKILL.md`, then use `/reload` and `/skill:<name>`. The adapter guards common plugin paths in write and edit calls. Shell commands still have normal filesystem access.
+- Generated skills, evidence and configuration belong under `$LMTP_PSTACK`, which lmtp sets to `$LMTP_HOME/workspaces/<id>`. Git worktrees of one repository share this directory. Outside Git, each working directory gets its own. Save skills at `skills/<name>/SKILL.md`, then use `/reload` and `/skill:<name>`. The adapter guards common plugin paths in write and edit calls. Shell commands still have normal filesystem access.
 
 ## Context Compression
 

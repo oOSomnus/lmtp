@@ -1169,3 +1169,61 @@ test('skill authoring validates references, preserves edits and invokes new name
     else process.env.LMTP_WORKSPACE = old
   }
 })
+
+test('task input state and worker answer routing do not wake the parent twice', async () => {
+  const { questions } = await import('../dist/extensions/questions.js')
+  const { taskTools } = await import('../dist/extensions/tasks.js')
+  const { pi, ctx, events, call, key, messages } = pluginHarness('ask-worker')
+  ctx.ui.setWidget = () => {}
+  const tasks = taskTools(pi, defaults)
+  const task = tasks.db(ctx).update({ title: 'choose' })
+  const routed = []
+  questions(pi, {
+    waiting: new Set(),
+    tasks,
+    deliver: async (id, text) => routed.push([id, JSON.parse(text)]),
+  })
+  events.session_start({}, ctx)
+  await call('ask_user', {
+    task_id: task.id,
+    agent_id: 'agent-1',
+    questions: [{ question: 'Pick', type: 'single', options: [{ label: 'left' }] }],
+  })
+  assert.equal(tasks.db(ctx).get(task.id).status, 'waiting_input')
+  key('\r', '\r')
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(tasks.db(ctx).get(task.id).status, 'pending')
+  assert.equal(messages.length, 0)
+  assert.equal(routed[0][0], 'agent-1')
+  assert.deepEqual(routed[0][1].answers, [{ selected: ['left'] }])
+  events.session_shutdown()
+  tasks.dispose()
+})
+
+test('plugins toggle independently and workspace migration keeps conflicting copies', async () => {
+  const { plugins } = await import('../dist/src/plugins.js')
+  const keys = {
+    askUser: 'AskUser',
+    loop: 'Loop',
+    teamKit: 'TeamKit',
+    skillCreator: 'Skill Creator',
+    pstack: 'pstack',
+  }
+  for (const key of Object.keys(keys)) {
+    const names = (await plugins({ ...defaults, [key]: false })).map((x) => x.name)
+    for (const [other, name] of Object.entries(keys)) assert.equal(names.includes(name), other !== key)
+  }
+  const { workspace } = await import('../dist/src/pstack.js')
+  const project = mkdtempSync(join(tmp, 'migration-'))
+  const state = workspace(project)
+  const old = join(process.env.LMTP_HOME, 'pstack', 'workspaces', state.split('/').at(-1), 'skills')
+  for (const place of [old, join(state, 'skills')]) {
+    mkdirSync(join(place, 'same'), { recursive: true })
+    writeFileSync(join(place, 'same', 'SKILL.md'), place)
+  }
+  mkdirSync(join(old, 'migrate'))
+  workspace(project)
+  assert.ok(existsSync(join(state, 'skills', 'migrate')))
+  for (const place of [old, join(state, 'skills')])
+    assert.equal(readFileSync(join(place, 'same', 'SKILL.md'), 'utf8'), place)
+})
