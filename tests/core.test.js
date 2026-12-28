@@ -721,7 +721,9 @@ test('named built-ins show once on interactive startup and respect quiet mode', 
     await announce({ reason: 'startup' }, ctx)
     assert.deepEqual(
       messages,
-      show ? ['[Extensions]\n WebSearch, AskUser, Settings, Memory, Subagents, Gortex, pstack, Context'] : [],
+      show
+        ? ['[Extensions]\n WebSearch, AskUser, Loop, Settings, Memory, Subagents, Gortex, pstack, Context']
+        : [],
     )
   }
 })
@@ -1054,5 +1056,62 @@ test('AskUser keeps working, hides, restores and delivers once to a waiter or fo
   await Promise.resolve()
   assert.deepEqual(JSON.parse(h.messages[0].content).answers, [{ selected: ['No'] }])
   assert.equal(h.messages.length, 1)
+  events.session_shutdown()
+})
+
+test('local loops coalesce busy ticks, respect waiting, pause on restart and stop on errors', async (t) => {
+  const { loop, period } = await import('../dist/extensions/loop.js')
+  assert.throws(() => period('9s'))
+  assert.equal(period('2h'), 7200000)
+  const { pi, events, ctx, call, messages } = pluginHarness('loops')
+  const activity = { waiting: new Set() }
+  loop(pi, activity)
+  events.session_start({}, ctx)
+  let now = 10000,
+    tick
+  t.mock.method(Date, 'now', () => now)
+  t.mock.method(globalThis, 'setInterval', (cb) => {
+    tick = cb
+    return {
+      unref() {
+        return this
+      },
+    }
+  })
+  t.mock.method(globalThis, 'clearInterval', () => {})
+  const create = async (p) =>
+    JSON.parse(await call('loop_create', { prompt: 'probe', interval: '10s', ...p }))
+  const list = async () => JSON.parse(await call('loop_list', {}))
+  const a = await create({ max_runs: 2 })
+  ctx.isIdle = () => false
+  now += 50000
+  tick()
+  assert.equal(messages.length, 0)
+  ctx.isIdle = () => true
+  tick()
+  tick()
+  assert.equal(messages.length, 1)
+  activity.waiting.add(a.id)
+  events.agent_end({ messages: [] })
+  now += 10000
+  tick()
+  assert.equal(messages.length, 1)
+  activity.waiting.clear()
+  tick()
+  events.agent_end({ messages: [] })
+  assert.equal((await list())[0].status, 'completed')
+  const b = await create()
+  events.session_shutdown()
+  events.session_start({}, ctx)
+  assert.equal((await list())[1].status, 'paused')
+  await call('loop_resume', { id: b.id })
+  for (let i = 0; i < 3; i++) {
+    now += 10000
+    tick()
+    events.agent_end({ messages: [{ role: 'assistant', stopReason: 'error' }] })
+  }
+  assert.equal((await list())[1].status, 'paused')
+  await call('loop_cancel', { id: b.id })
+  assert.equal((await list())[1].status, 'cancelled')
   events.session_shutdown()
 })

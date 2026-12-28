@@ -273,6 +273,7 @@ export function questions(pi: ExtensionAPI, activity: Activity) {
       const b = store.all().find((q) => q.id === p.id)
       if (!b) throw Error('Unknown question')
       if (b.answers) return result('Already answered. See the answer message.')
+      if (b.loop) return result('Loop parked until the answer arrives. End this turn so other loops can run.')
       if (waiters.has(p.id)) throw Error('Already waiting')
       signal?.throwIfAborted()
       return result(

@@ -35,4 +35,4 @@ export function records<T extends { id: string }>(table: 'questions' | 'loops') 
     },
   }
 }
-export type Activity = { loop?: string; waiting: Set<string>; wake?: () => void }
+export type Activity = { loop?: string; waiting: Set<string> }

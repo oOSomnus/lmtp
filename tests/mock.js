@@ -106,6 +106,7 @@ globalThis.fetch = async (input, options) => {
     if (tools.length === 1) calls.push(call('task_create', { title: 'independent work' }))
     if (tools.length === 2) calls.push(call('wait_for_answer', { id: 'q-1' }))
   }
+  if (JSON.stringify(body.messages).includes('loop-probe')) calls.length = 0
   const delta = calls.length
     ? { role: 'assistant', tool_calls: calls }
     : {

@@ -1,3 +1,4 @@
+import { loop } from '../extensions/loop.js'
 import { questions } from '../extensions/questions.js'
 import type { Activity } from './session-data.js'
 import { pstack } from '../extensions/pstack.js'
@@ -27,6 +28,7 @@ export async function plugins(cfg: Config, showStartup = true): Promise<InlineEx
   add('WebSearch', (pi) => search(pi, cfg.search))
   const activity: Activity = { waiting: new Set() }
   if (cfg.askUser) add('AskUser', (pi) => questions(pi, activity))
+  if (cfg.loop) add('Loop', (pi) => loop(pi, activity))
   add(
     'Settings',
     (pi) => {
