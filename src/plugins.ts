@@ -1,3 +1,4 @@
+import { skillCreator } from '../extensions/skill-creator.js'
 import { teamKit } from '../extensions/team-kit.js'
 import { loop } from '../extensions/loop.js'
 import { questions } from '../extensions/questions.js'
@@ -44,6 +45,7 @@ export async function plugins(cfg: Config, showStartup = true): Promise<InlineEx
   add('Subagents', (pi) => subagents(pi, cfg))
   add('Gortex', gortex)
   if (cfg.teamKit) add('TeamKit', teamKit)
+  if (cfg.skillCreator) add('Skill Creator', skillCreator)
   if (cfg.pstack) add('pstack', pstack)
   try {
     const bili = await compression(cfg)

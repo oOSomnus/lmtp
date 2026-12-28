@@ -722,7 +722,9 @@ test('named built-ins show once on interactive startup and respect quiet mode', 
     assert.deepEqual(
       messages,
       show
-        ? ['[Extensions]\n WebSearch, AskUser, Loop, Settings, Memory, Subagents, Gortex, TeamKit, pstack, Context']
+        ? [
+            '[Extensions]\n WebSearch, AskUser, Loop, Settings, Memory, Subagents, Gortex, TeamKit, Skill Creator, pstack, Context',
+          ]
         : [],
     )
   }
@@ -1114,4 +1116,56 @@ test('local loops coalesce busy ticks, respect waiting, pause on restart and sto
   await call('loop_cancel', { id: b.id })
   assert.equal((await list())[1].status, 'cancelled')
   events.session_shutdown()
+})
+
+test('skill authoring validates references, preserves edits and invokes new names immediately', async () => {
+  const { workspace } = await import('../dist/src/pstack.js')
+  const { saveSkill, checkSkill } = await import('../dist/src/skills.js')
+  const { skillCreator } = await import('../dist/extensions/skill-creator.js')
+  const old = process.env.LMTP_WORKSPACE
+  process.env.LMTP_WORKSPACE = workspace(cwd)
+  try {
+    const p = {
+      name: 'verify-forms',
+      content: '---\nname: verify-forms\ndescription: Verify forms\n---\nRead [guide](references/help.md)',
+    }
+    assert.throws(() => saveSkill(p), /reference/)
+    assert.throws(() => saveSkill({ ...p, name: '../bad' }), /Invalid/)
+    assert.throws(
+      () => saveSkill({ ...p, files: [{ path: 'scripts/../../escape', content: 'test' }] }),
+      /Unsafe/,
+    )
+    const hooks = [],
+      tools = {}
+    skillCreator({
+      on: (event, f) => {
+        if (event === 'input') hooks.push(f)
+      },
+      registerTool: (t) => (tools[t.name] = t),
+      registerCommand() {},
+    })
+    const out = await tools.save_skill.execute('', {
+      ...p,
+      files: [{ path: 'references/help.md', content: 'fixture' }],
+    })
+    const saved = JSON.parse(out.content[0].text)
+    assert.deepEqual(checkSkill(p.name), saved)
+    const expanded = hooks.map((f) => f({ text: '/skill:verify-forms test' })).at(-1)
+    assert.match(expanded.text, /Read \[guide\]/)
+    assert.match(expanded.text, /test$/)
+    assert.throws(() => saveSkill({ ...p, global: true }), /Duplicate/)
+    writeFileSync(join(saved.path, 'references/help.md'), 'customized')
+    assert.throws(() => saveSkill({ ...p, revision: saved.revision }), /changed/)
+    const update = saveSkill({
+      ...p,
+      revision: checkSkill(p.name).revision,
+      content: p.content + '\nSecond step',
+    })
+    assert.equal(readFileSync(join(update.path, 'references/help.md'), 'utf8'), 'customized')
+    assert.equal(readFileSync(join(update.backup, 'SKILL.md'), 'utf8'), p.content)
+    assert.ok(!existsSync(join(cwd, 'skills')))
+  } finally {
+    if (old === undefined) delete process.env.LMTP_WORKSPACE
+    else process.env.LMTP_WORKSPACE = old
+  }
 })
