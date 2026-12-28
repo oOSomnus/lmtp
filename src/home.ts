@@ -63,7 +63,16 @@ export const defaults = {
   pstack: true,
   compaction: 'pi',
   compressionPercent: 30,
-  subagents: { enabled: true, model: '', effort: 'inherit', max: 4 },
+  subagents: {
+    enabled: true,
+    model: '',
+    effort: 'inherit',
+    max: 4,
+    isolation: 'shared',
+    autoCleanup: true,
+    showTasks: true,
+    roles: {} as Record<string, import('./roles.js').Role>,
+  },
   memory: { backend: 'hindsight', enabled: false },
   dreaming: { enabled: false },
 }
