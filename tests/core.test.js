@@ -811,3 +811,176 @@ test('WSL avoids color queries in both pi screens and preserves ordinary input',
     })
   }
 })
+
+test('task dependencies, approval, crash recovery and concurrent owners', async () => {
+  const { Tasks } = await import('../dist/src/tasks.js')
+  const store = new Tasks(cwd, 'task-suite')
+  const first = store.update({ title: 'design' })
+  const next = store.update({ title: 'build', depends: [first.id] })
+  assert.throws(() => store.update({ id: first.id, depends: [next.id] }), /cycle/)
+  assert.throws(() => store.update({ id: next.id, status: 'running' }), /dependencies/)
+  const a = { id: 'agent-1', status: 'running', task_id: next.id, pid: 2147483646 }
+  assert.throws(() => store.record(a), /not runnable/)
+  store.update({ id: first.id, status: 'completed' })
+  store.record(a)
+  assert.throws(() => store.record({ ...a, id: 'agent-2' }), /already running/)
+  store.db.close()
+  const resumed = new Tasks(cwd, 'task-suite')
+  assert.equal(resumed.get(next.id).status, 'blocked')
+  assert.equal(resumed.agents()[0].status, 'interrupted')
+  resumed.record(a)
+  resumed.record({ ...a, output: 'ok', status: 'done', pid: undefined })
+  assert.equal(resumed.get(next.id).progress, 'Awaiting review')
+  resumed.update({ id: next.id, status: 'completed' })
+  assert.equal(resumed.history(next.id).at(-1).status, 'completed')
+  resumed.db.close()
+})
+
+test('detached candidates exclude local changes and apply only on a clean target', async () => {
+  const { createTree, removeTree, treeChanges, treeCwd } = await import('../dist/src/worktrees.js')
+  const root = mkdtempSync(join(tmp, 'trees-'))
+  const run = (...args) => execFileSync('git', args, { cwd: root, stdio: 'ignore' })
+  run('init', '-q')
+  mkdirSync(join(root, 'src'))
+  const file = join(root, 'src/example')
+  writeFileSync(file, 'base')
+  run('add', '.')
+  run('-c', 'user.name=test', '-c', 'user.email=test@example.org', 'commit', '-qm', 'base')
+  writeFileSync(file, 'local')
+  const a = createTree(root),
+    b = createTree(root)
+  assert.equal(a.excluded, true)
+  assert.equal(treeCwd(a, join(root, 'src')), join(a.path, 'src'))
+  assert.equal(readFileSync(join(a.path, 'src/example'), 'utf8'), 'base')
+  writeFileSync(join(a.path, 'src/example'), 'A')
+  writeFileSync(join(b.path, 'src/example'), 'B')
+  writeFileSync(join(a.path, 'new'), 'new')
+  assert.match(treeChanges(a).diff, /\+A/)
+  assert.match(treeChanges(b).diff, /\+B/)
+  assert.throws(() => treeChanges(a, true), /Clean/)
+  assert.equal(readFileSync(file, 'utf8'), 'local')
+  run('restore', 'src/example')
+  treeChanges(a, true)
+  assert.equal(readFileSync(file, 'utf8'), 'A')
+  assert.equal(readFileSync(join(root, 'new'), 'utf8'), 'new')
+  assert.equal(removeTree(a), false)
+  writeFileSync(join(b.path, 'src/example'), 'base')
+  run('config', 'status.showUntrackedFiles', 'no')
+  writeFileSync(join(b.path, 'hidden'), 'local')
+  assert.equal(removeTree(b), false)
+  rmSync(join(b.path, 'hidden'))
+  assert.ok(removeTree(b))
+  assert.ok(!existsSync(b.path))
+  assert.throws(() => createTree(tmp), /requires a Git/)
+})
+
+test('readonly reviewer gets only inspection tools and resumes from disk', () => {
+  const home = join(tmp, 'roles')
+  mkdirSync(join(home, 'agent'), { recursive: true })
+  writeFileSync(join(home, 'agent/models.json'), readFileSync('tests/models.json'))
+  writeFileSync(
+    join(home, 'config.json'),
+    JSON.stringify({
+      pstack: false,
+      subagents: { roles: { reviewer: { model: 'mock/test', prompt: 'review fixture' } } },
+    }),
+  )
+  const run = (...args) =>
+    execFileSync(
+      process.execPath,
+      [
+        '--import',
+        resolve('tests/mock.js'),
+        resolve('dist/src/cli.js'),
+        '--model',
+        'mock/test',
+        '-p',
+        ...args,
+      ],
+      {
+        cwd,
+        env: { PATH: process.env.PATH, HOME: tmp, LMTP_HOME: home },
+        timeout: 25000,
+        stdio: ['ignore', 'pipe', 'inherit'],
+      },
+    )
+  run('role-probe')
+  const children = () =>
+    readFileSync(join(home, 'requests'), 'utf8')
+      .trim()
+      .split('\n')
+      .map((x) => JSON.parse(x))
+      .filter((r) => !r.names.includes('spawn_agent'))
+  assert.ok(children().length)
+  assert.deepEqual(children()[0].names.sort(), ['find', 'grep', 'ls', 'read', 'send_message'])
+  assert.match(JSON.stringify(children()[0]), /review fixture/)
+  run('--continue', 'resume-probe')
+  assert.match(JSON.stringify(children().at(-1)), /original review/)
+  assert.match(JSON.stringify(children().at(-1)), /second review/)
+})
+
+for (const skill of ['arena', 'swarm', 'interrogate'])
+  test('pstack panel ' + skill, async () => {
+    const home = join(tmp, 'panel-' + skill)
+    const { bundle } = await import('../dist/src/pstack.js')
+    const fixture = join(home, 'pstack', bundle.split('/').at(-1), 'skills', skill)
+    mkdirSync(fixture, { recursive: true })
+    writeFileSync(join(fixture, 'SKILL.md'), 'panel fixture')
+    mkdirSync(join(home, 'agent'), { recursive: true })
+    const models = JSON.parse(readFileSync('tests/models.json', 'utf8'))
+    models.providers.mock.models.push({ ...models.providers.mock.models[0], id: 'second' })
+    writeFileSync(join(home, 'agent/models.json'), JSON.stringify(models))
+    execFileSync(
+      process.execPath,
+      [
+        '--import',
+        resolve('tests/mock.js'),
+        resolve('dist/src/cli.js'),
+        '--model',
+        'mock/test',
+        '-p',
+        '/' + skill + ' compare',
+      ],
+      {
+        cwd,
+        env: { PATH: process.env.PATH, HOME: tmp, LMTP_HOME: home },
+        timeout: 25000,
+        stdio: ['ignore', 'pipe', 'inherit'],
+      },
+    )
+    const children = readFileSync(join(home, 'requests'), 'utf8')
+      .trim()
+      .split('\n')
+      .map((x) => JSON.parse(x))
+      .filter((r) => !r.names.includes('spawn_agent'))
+    assert.deepEqual([...new Set(children.map((r) => r.model))].sort(), ['second', 'test'])
+    for (const child of children) {
+      assert.match(JSON.stringify(child), /lmtp adapter for pstack/)
+      if (skill === 'interrogate') assert.ok(!child.names.includes('bash'))
+      else assert.match(JSON.stringify(child), /worktrees\/[^/]+\/agent-/)
+    }
+  })
+
+test('task progress survives prompt rebuilds and hides after approval', async () => {
+  const { taskTools } = await import('../dist/extensions/tasks.js')
+  const hooks = {},
+    tools = {}
+  let widget
+  const ctx = {
+    mode: 'tui',
+    cwd,
+    sessionManager: { getSessionId: () => 'widget' },
+    ui: { setWidget: (_, v) => (widget = v) },
+  }
+  const suite = taskTools(
+    { on: (k, v) => (hooks[k] = v), registerTool: (t) => (tools[t.name] = t), registerCommand() {} },
+    defaults,
+  )
+  const call = (name, p) => tools[name].execute('', p, undefined, undefined, ctx)
+  await call('task_create', { title: 'stage one' })
+  assert.match(widget.join(' '), /stage one/)
+  assert.match(hooks.before_agent_start({ systemPrompt: 'base' }, ctx).systemPrompt, /stage one/)
+  await call('task_update', { id: 'task-1', status: 'completed' })
+  assert.equal(widget, undefined)
+  suite.dispose()
+})

@@ -17,7 +17,7 @@ globalThis.fetch = async (input, options) => {
   const names = body.tools?.map((t) => t.function?.name)
   appendFileSync(
     process.env.LMTP_HOME + '/requests',
-    JSON.stringify({ names, messages: body.messages }) + '\n',
+    JSON.stringify({ names, model: body.model, messages: body.messages }) + '\n',
   )
   const child = !names?.includes('spawn_agent') && names?.includes('send_message')
   const tools = body.messages.filter((m) => m.role === 'tool')
@@ -54,6 +54,39 @@ globalThis.fetch = async (input, options) => {
             : [call('spawn_agent', { prompt: 'child task' })]
   if (!lookup && !child && !parallel && tools.length === 1)
     calls.push(call('wait_agent', { timeout: 5000 }, 1))
+  const latest = body.messages.findLast((m) => m.role === 'user')?.content?.[0]?.text
+  if (!child && latest === 'role-probe') {
+    calls.length = 0
+    if (!tools.length) calls.push(call('task_create', { title: 'review candidate' }))
+    if (tools.length === 1)
+      calls.push(call('spawn_agent', { prompt: 'original review', role: 'reviewer', task_id: 'task-1' }))
+    if (tools.length === 2) calls.push(call('wait_agent', { timeout: 5000 }))
+  }
+  if (!child && latest === 'resume-probe') {
+    calls.length = 0
+    if (!body.messages.some((m) => m.tool_calls?.some((c) => c.function.name === 'resume_agent')))
+      calls.push(call('resume_agent', { id: 'agent-1', message: 'second review' }))
+    else if (body.messages.at(-1)?.role === 'tool' && body.messages.at(-1)?.content === 'agent-1')
+      calls.push(call('wait_agent', { timeout: 5000 }))
+  }
+  const panel = /^<skill name="(arena|swarm|interrogate)"/.exec(latest)
+  if (!child && panel && !tools.length) {
+    calls.length = 0
+    for (const i of [0, 1])
+      calls.push(
+        call(
+          'spawn_agent',
+          {
+            role: panel[1] === 'interrogate' ? 'reviewer' : 'worker',
+            isolation: panel[1] === 'interrogate' ? 'readonly' : 'worktree',
+            model: i ? 'mock/second' : 'mock/test',
+            prompt: 'candidate ' + i,
+          },
+          i,
+        ),
+      )
+  }
+  if (!child && panel && tools.length === 2) calls.push(call('wait_agent', { timeout: 5000 }))
   const delta = calls.length
     ? { role: 'assistant', tool_calls: calls }
     : {

@@ -17,7 +17,7 @@ import { git } from './repository.js'
 // cursor/plugins, pstack 0.15.51 (MIT). Keep the command index available offline.
 const revision = '3f7f415a493a0d5d42c8a178469f0146e8e7f6a1'
 const checksum = '579152f242d378c46f7270b0efa15634322afaa06fc81d55935eb7f945322aec'
-export const bundle = join(root, 'pstack', revision + '-lmtp1')
+export const bundle = join(root, 'pstack', revision + '-lmtp2')
 const skills = [
   'architect',
   'arena',
@@ -100,7 +100,7 @@ function adapt(file: string, text: string) {
   if (file === 'skills/setup-pstack/SKILL.md')
     text = text.replace(
       /# Setup pstack[\s\S]*?(?=### 7\.)/,
-      '# Setup pstack in lmtp\n\nExplain how to choose the model, effort and concurrency under /settings → Subagents. lmtp applies those choices to all roles. Use the configured model or inherit the parent. Never write Cursor model rules.\n\n',
+      '# Setup pstack in lmtp\n\nExplain how to choose the model, effort and concurrency under /settings → Subagents. Configure role overrides under Role overrides. Use the configured model or inherit the parent. Never write Cursor model rules.\n\n',
     )
   if (file === 'automations/benny/skills/setup-benny/SKILL.md')
     text = text

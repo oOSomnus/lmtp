@@ -35,6 +35,24 @@ To try a model first, set **Search model** and select **Effort** again after cha
 
 The agent uses `spawn_agent`, `send_message`, `list_agents`, `wait_agent` and `close_agent`. Ask it to close finished workers to free slots. Workers cannot spawn more agents.
 
+### Roles and isolation
+
+Use **Subagents → Role overrides** to set the model, effort and isolation per role. Model and effort resolve from call arguments, role, global subagent settings, then the parent. Unavailable models and explicit unsupported effort levels fail. An unsupported inherited level selects the lowest supported level and reports it.
+
+- `general` and `worker` follow **Default isolation**, initially `shared`. They work in the current directory.
+- `architect`, `reviewer` and `researcher` default to `readonly`. They can only use read, grep, find, ls and send_message. A call cannot override a read-only role with writable access.
+- `verifier` defaults to `worktree`. A detached checkout starts at HEAD or the commit named by `base_ref`. Local changes are excluded. To verify local edits, explicitly choose shared mode or supply a commit containing the edits. Worktrees share Git metadata and OS permissions. Dependencies are not installed automatically.
+
+Create `$LMTP_HOME/agents/auditor.json` containing `{"isolation":"readonly","prompt":"Review error handling"}` to add an auditor. Optional fields include `model` (provider/model) and `effort`. Settings overrides take precedence over role files. The parent can inspect roles and models with `list_roles` and pass `role`, `isolation` or `task_id` to `spawn_agent`.
+
+### Tasks and recovery
+
+Use `/tasks` to see session tasks. **Task progress** controls the widget. The parent manages dependencies and history with `task_create`, `task_update`, `task_list` and `task_get`. Workers report progress and the parent reviews results before marking tasks complete. Workers stop on exit. Reopen the original session with `lmtp --continue` or `/resume` and explicitly ask the parent to use `resume_agent` with an agent ID. Keep its transcript and worktree available.
+
+`/worktrees` lists managed checkouts for this session. Inspect changes with `/worktrees diff agent-1` or ask the parent to use `worktree_diff`. With a clean original checkout, `/worktrees apply agent-1` checks and applies the patch without committing. Closing successful workers removes clean, unchanged checkouts unless **Clean unused worktrees** is off. Failed or modified trees stay on disk. After preserving the result and returning the checkout to its clean starting state, use `/worktrees clean agent-1`.
+
+Task and worker records live in `$LMTP_HOME/tasks/<repo>/<session>.sqlite`, transcripts in `subagents/` and checkouts in `worktrees/`. These features work with pstack disabled.
+
 **Gortex** requires a Git worktree and tar. On first use, lmtp downloads and checks a [Gortex](https://github.com/zzet/gortex) binary for Linux or macOS on amd64 or arm64. Check **Service and index status** or choose **Refresh index** if results are stale. The daemon can outlive a session.
 
 ## pstack
@@ -43,7 +61,7 @@ The agent uses `spawn_agent`, `send_message`, `list_agents`, `wait_agent` and `c
 
 - Run `/poteto-mode <task>` to use the playbooks. You can also call individual skills such as `/architect`, `/swarm`, `/create-verification-skill` and `/setup-benny`. Print mode accepts `lmtp -p '/poteto-mode explain this repository'`.
 - On first use lmtp downloads a pinned GitHub archive, verifies SHA-256 and extracts pstack with tar under `$LMTP_HOME/pstack/`. The package includes the skills, agent briefs, scripts, references, Benny templates and MIT license.
-- lmtp routes delegation through **Subagents**. All roles use its model, effort and concurrency settings. Cursor cloud services and scheduling are unavailable. Run Benny workflows manually with the required integrations.
+- lmtp routes delegation through **Subagents**. Roles can override model and effort within the shared concurrency limit. Cursor cloud services and scheduling are unavailable. Run Benny workflows manually with the required integrations.
 - Generated skills, evidence and configuration belong under `$LMTP_PSTACK`, which lmtp sets to `$LMTP_HOME/pstack/workspaces/<id>`. Git worktrees of one repository share this directory. Outside Git, each working directory gets its own. Save skills at `skills/<name>/SKILL.md`, then use `/reload` and `/skill:<name>`. The adapter guards common plugin paths in write and edit calls. Shell commands still have normal filesystem access.
 
 ## Context Compression
