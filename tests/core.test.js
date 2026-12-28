@@ -1,0 +1,744 @@
+import test from 'node:test'
+import undici from 'undici'
+import assert from 'node:assert/strict'
+import {
+  openSync,
+  closeSync,
+  mkdtempSync,
+  mkdirSync,
+  writeFileSync,
+  readFileSync,
+  rmSync,
+  existsSync,
+} from 'node:fs'
+import { join, resolve } from 'node:path'
+import { tmpdir } from 'node:os'
+import { execFileSync } from 'node:child_process'
+const tmp = mkdtempSync(join(tmpdir(), 'lmtp-test-'))
+process.env.LMTP_HOME = join(tmp, 'lmtp')
+const { repo, preferences, safeText } = await import('../dist/src/repository.js')
+const { merge, memory } = await import('../dist/extensions/memory.js')
+const { serviceEnvironment, Bank } = await import('../dist/src/hindsight.js')
+const { promote } = await import('../dist/src/promotion.js')
+const { defaults } = await import('../dist/src/home.js')
+const { searchWeb, page, runSearch } = await import('../dist/extensions/search.js')
+test.after(() => rmSync(tmp, { recursive: true, force: true }))
+const cwd = join(tmp, 'repo')
+mkdirSync(cwd)
+function git(...args) {
+  return execFileSync('git', args, {
+    cwd,
+    stdio: ['ignore', 'pipe', 'pipe'],
+    encoding: 'utf8',
+    env: { PATH: process.env.PATH, HOME: tmp, GIT_CONFIG_NOSYSTEM: '1' },
+  }).trim()
+}
+git('init', '-q', '-b', 'main')
+writeFileSync(join(cwd, 'sample'), 'correct fact')
+git('add', 'sample')
+git('-c', 'user.name=test', '-c', 'user.email=test@example.com', 'commit', '-qm', 'start')
+test('repository banks isolate branches, merges and worktrees', () => {
+  const a = repo(cwd)
+  assert.equal(preferences(a, defaults).enabled, false)
+  preferences(a, defaults, { enabled: true, auto: true })
+  git('switch', '-qc', 'feature/B')
+  const b = repo(cwd)
+  assert.equal(a.global, b.global)
+  assert.notEqual(a.local, b.local)
+  assert.deepEqual(preferences(b, defaults), { enabled: true, auto: true })
+  git('-c', 'user.name=test', '-c', 'user.email=test@example.com', 'commit', '--allow-empty', '-qm', 'B')
+  git('switch', '-q', 'main')
+  git('merge', '-q', 'feature/B')
+  assert.equal(a.local, repo(cwd).local)
+  const wt = join(tmp, 'linked')
+  git('worktree', 'add', '-q', wt, 'feature/B')
+  assert.equal(repo(wt).local, b.local)
+  git('switch', '-q', '--detach')
+  assert.equal(repo(cwd), undefined)
+  git('switch', '-q', 'main')
+  assert.throws(() => safeText('api_key=secret'))
+  assert.deepEqual(
+    merge(
+      [{ id: '1', text: 'same' }],
+      [
+        { id: '2', text: 'same' },
+        { id: '3', text: 'shared' },
+      ],
+    ).map((x) => x.scope),
+    ['branch', 'global'],
+  )
+})
+test('native bank controls automatic consolidation and only lmtp owns storage', async () => {
+  const env = serviceEnvironment('test')
+  assert.ok(!env.HINDSIGHT_API_DATABASE_URL)
+  for (const k of ['HOME', 'UV_CACHE_DIR', 'TMPDIR', 'HF_HOME', 'XDG_DATA_HOME'])
+    assert.ok(env[k].startsWith(process.env.LMTP_HOME + '/hindsight/'))
+  const calls = []
+  const bank = new Bank(
+    {
+      call: async (...args) => {
+        calls.push(args)
+        return { success: true }
+      },
+    },
+    'test',
+  )
+  await bank.configure(true)
+  await bank.save({ text: 'test' })
+  assert.deepEqual(calls[1][1], { updates: { enable_auto_consolidation: true } })
+  assert.equal(calls.length, 3)
+  assert.equal(calls[2][0], '/v1/default/banks/test/memories')
+  const tools = {},
+    commands = {}
+  memory(
+    { registerTool: (t) => (tools[t.name] = t), registerCommand: (k, v) => (commands[k] = v), on: () => {} },
+    defaults,
+    true,
+  )
+  assert.deepEqual(Object.keys(tools), ['memory_save', 'memory_search', 'memory_reflect'])
+  assert.deepEqual(commands, {})
+})
+test('promotion gates global writes, recovers partial failure and submits one dream', async () => {
+  const r = repo(cwd)
+  const local = {
+    ids: async () => ['a', 'b', 'c'],
+    reflect: async () => 'summary',
+    document: async (id) => ({
+      original_text: id,
+      document_metadata: { file: id === 'c' ? 'absent' : 'sample' },
+    }),
+  }
+  let dreams = 0,
+    attempts = 0
+  const shared = new Map()
+  const global = {
+    recall: async () => [],
+    save: async (entry) => {
+      shared.set(entry.source, entry.text)
+      if (++attempts === 1) throw Error('network')
+    },
+    consolidate: async () => {
+      dreams++
+      return 'operation'
+    },
+  }
+  const judge = async (_, input) =>
+    input.rows
+      ? input.rows.map(({ index }) => ({ index, text: 'proposal ' + index }))
+      : input.items.map(({ index }) => ({ index, accept: index !== 1, score: 5, reason: 'checked' }))
+  await assert.rejects(promote(r, local, global, () => false, judge))
+  assert.equal(shared.size, 0)
+  await assert.rejects(
+    promote(r, local, global, () => true, judge),
+    /network/,
+  )
+  assert.equal(dreams, 0)
+  await promote(r, local, global, () => true, judge)
+  await promote(r, local, global, () => true, judge)
+  assert.equal(dreams, 1)
+  assert.deepEqual([...shared], [['a', 'proposal 0']])
+  assert.equal(git('status', '--porcelain'), '')
+})
+test('Windows manual proxy overrides stale shell values and preserves local bypasses', async () => {
+  const { windowsProxy, applyProxy } = await import('../dist/src/network.js')
+  const registry = '    ProxyEnable    REG_DWORD    0x1\r\n    ProxyServer    REG_SZ    127.0.0.1:17890\r\n'
+  const env = { HTTPS_PROXY: 'http://stale:8080', http_proxy: 'http://old:80', NO_PROXY: 'example.org' }
+  applyProxy(env, windowsProxy(registry))
+  for (const key of ['http_proxy', 'HTTP_PROXY', 'https_proxy', 'HTTPS_PROXY'])
+    assert.equal(env[key], 'http://127.0.0.1:17890')
+  assert.equal(env.NO_PROXY, env.no_proxy)
+  assert.match(env.NO_PROXY, /example.org,localhost,127.0.0.1,::1/)
+  assert.deepEqual(windowsProxy(registry.replace('0x1', '0x0')), {})
+  assert.deepEqual(windowsProxy(registry.replace('127.0.0.1:17890', 'http=one:8080;https=two:8888')), {
+    http: 'http://one:8080',
+    https: 'http://two:8888',
+  })
+  const fallback = { HTTP_PROXY: 'http://proxy:8080' }
+  applyProxy(fallback, {})
+  assert.equal(fallback.https_proxy, fallback.HTTP_PROXY)
+  const disabled = { NODE_USE_ENV_PROXY: '0' }
+  applyProxy(disabled, windowsProxy(registry))
+  assert.deepEqual(disabled, { NODE_USE_ENV_PROXY: '0' })
+})
+test('search migrates an unset legacy fallback and preserves configured engines', async () => {
+  const { configuration } = await import('../dist/src/home.js')
+  const file = join(process.env.LMTP_HOME, 'config.json')
+  const original = existsSync(file) && readFileSync(file)
+  try {
+    mkdirSync(process.env.LMTP_HOME, { recursive: true })
+    const load = (search) => {
+      writeFileSync(file, JSON.stringify({ search }))
+      return configuration().search
+    }
+    assert.equal(load({ engine: 'brave', apiKey: '' }).engine, 'searxng')
+    assert.equal(load({ engine: 'brave', apiKey: 'key' }).engine, 'brave')
+    assert.equal(
+      load({ engine: 'searxng', searxngUrl: 'https://example.com' }).searxngUrl,
+      'https://example.com',
+    )
+  } finally {
+    if (original) writeFileSync(file, original)
+    else rmSync(file, { force: true })
+  }
+})
+test('built-in SearXNG handles fallback, reuses a healthy service and restarts on failure', async () => {
+  const bin = mkdtempSync(join(tmp, 'bin-'))
+  const path = process.env.PATH
+  const script = join(bin, 'python3')
+  writeFileSync(
+    script,
+    `#!${process.execPath}
+    const fs = require('node:fs')
+    fs.appendFileSync('starts', 'x')
+    const token = 'a'.repeat(64)
+    const server = require('node:http').createServer((req, res) => {
+      if (req.headers.authorization !== 'Bearer ' + token) return res.writeHead(403).end()
+      const url = new URL(req.url, 'http://localhost')
+      if (url.pathname === '/healthz') return res.end('ok')
+      if (!fs.existsSync('retry')) {
+        fs.writeFileSync('retry', '')
+        return req.socket.destroy()
+      }
+      res.end(JSON.stringify({results:[{url:'https://example.org', title:url.searchParams.get('q')}]}))
+    })
+    server.listen(0,'127.0.0.1',()=>console.log(JSON.stringify({token,port:server.address().port})))
+  `,
+    { mode: 0o700 },
+  )
+  process.env.PATH = bin + ':' + path
+  try {
+    const cfg = { ...defaults.search, model: 'mock/test' }
+    const run = () => searchWeb(cfg, 'a & b', 1, AbortSignal.timeout(5000), async () => 'no URLs')
+    assert.equal(JSON.parse(await run())[0].title, 'a & b')
+    await Promise.all([run(), run()])
+    assert.equal(readFileSync(join(process.env.LMTP_HOME, 'searxng', 'starts'), 'utf8'), 'xx')
+  } finally {
+    process.env.PATH = path
+  }
+})
+test('search retries temporary failures once, sends effort and reports auth failure before fallback', async (t) => {
+  let attempts = 0
+  let dispatcher
+  let body
+  const wrapped = t.mock.method(globalThis, 'fetch', async () => {
+    throw Error('chat fetch wrapper')
+  })
+  t.mock.method(undici, 'fetch', async (_, init) => {
+    dispatcher = init.dispatcher
+    body = JSON.parse(init.body)
+    if (++attempts === 1) return Response.json({ error: { message: 'Unavailable' } }, { status: 503 })
+    return Response.json({ error: { message: 'Unauthorized' } }, { status: 401 })
+  })
+  const modelRegistry = {
+    find: () => ({
+      provider: 'openai',
+      id: 'test',
+      api: 'openai-responses',
+      baseUrl: 'https://mock.invalid',
+      reasoning: true,
+      input: ['text'],
+    }),
+    getApiKeyAndHeaders: async () => ({ ok: true, apiKey: 'dummy' }),
+  }
+  let failure
+  await assert.rejects(
+    runSearch(
+      { modelRegistry },
+      { ...defaults.search, engine: 'brave', model: 'openai/test', effort: 'high' },
+      'query',
+      2,
+      new AbortController().signal,
+      (reason) => {
+        failure = reason
+      },
+    ),
+    /Configure Brave/,
+  )
+  assert.equal(attempts, 2)
+  assert.equal(wrapped.mock.callCount(), 0)
+  assert.equal(typeof dispatcher?.dispatch, 'function')
+  assert.equal(body.reasoning.effort, 'high')
+  assert.deepEqual(body.tools, [{ type: 'web_search' }])
+  assert.match(failure, /credentials/)
+})
+test('search distinguishes connection timeouts from cancellation without exposing request details', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ results: [] }))
+  for (const [message, expected] of [
+    ['UND_ERR_CONNECT_TIMEOUT private', 'Connection timed out'],
+    ['aborted', 'Request cancelled'],
+  ]) {
+    let diagnostic
+    await searchWeb(
+      { model: 'mock/test', engine: 'brave', apiKey: 'key' },
+      'query',
+      1,
+      new AbortController().signal,
+      async () => {
+        throw Error(message)
+      },
+      (reason) => {
+        diagnostic = reason
+      },
+    )
+    assert.ok(diagnostic.startsWith(expected))
+    assert.doesNotMatch(diagnostic, /private/)
+  }
+})
+test('search uses model first and falls back on failure, missing citations or unset model', async (t) => {
+  const mock = t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ results: [{ url: 'https://example.com', title: 'engine' }] }),
+  )
+  const cfg = { model: 'mock/test', engine: 'searxng', searxngUrl: 'http://localhost:8888/' }
+  const run = (fn) => searchWeb(cfg, 'query', 3, new AbortController().signal, fn)
+  assert.match(await run(async () => 'model https://example.org'), /model/)
+  assert.equal(mock.mock.callCount(), 0)
+  for (const fn of [
+    async () => {
+      throw Error()
+    },
+    async () => 'no web',
+  ])
+    assert.match(await run(fn), /engine/)
+  cfg.model = ''
+  assert.match(await run(async () => 'model https://example.org'), /engine/)
+  assert.equal(mock.mock.callCount(), 3)
+  await assert.rejects(page(new URL('http://127.0.0.1'), new AbortController().signal), /public/)
+})
+for (const prompt of ['delegate', 'parallel', 'lookup'])
+  test('offline pi CLI ' + prompt, () => {
+    const home = join(tmp, prompt)
+    mkdirSync(join(home, 'agent'), { recursive: true })
+    writeFileSync(join(home, 'agent/models.json'), readFileSync('tests/models.json'))
+    writeFileSync(join(cwd, 'CLAUDE.md'), 'foreign-prompt')
+    writeFileSync(join(cwd, 'AGENTS.md'), 'foreign-prompt')
+    mkdirSync(join(cwd, '.pi'), { recursive: true })
+    writeFileSync(join(cwd, '.pi/settings.json'), '{"defaultModel":"foreign"}')
+    writeFileSync(join(home, 'config.json'), JSON.stringify({ search: { model: 'mock/test' } }))
+    if (prompt === 'lookup') {
+      const branch = repo(cwd)
+      const project = join(home, 'repositories', branch.db.split('/').at(-2))
+      mkdirSync(project, { recursive: true })
+      writeFileSync(join(project, 'memory.enabled'), '1')
+    }
+    execFileSync(
+      process.execPath,
+      [
+        '--import',
+        resolve('tests/mock.js'),
+        resolve('dist/src/cli.js'),
+        '--model',
+        'mock/test',
+        '-p',
+        prompt,
+      ],
+      {
+        cwd,
+        stdio: ['inherit', 'pipe', 'inherit'],
+        timeout: 30000,
+        encoding: 'utf8',
+        env: {
+          PATH: process.env.PATH,
+          HOME: tmp,
+          LMTP_HOME: home,
+          PI_CODING_AGENT_DIR: join(tmp, 'foreign'),
+          BILI_SESSIONS_DIR: join(tmp, 'foreign'),
+        },
+      },
+    )
+    assert.ok(existsSync(join(home, 'agent', 'sessions')))
+    const raw = readFileSync(join(home, 'requests'), 'utf8')
+    assert.doesNotMatch(raw, /foreign-prompt/)
+    assert.ok(!existsSync(join(tmp, 'foreign')))
+    const requests = raw
+      .trim()
+      .split('\n')
+      .map((x) => JSON.parse(x))
+    assert.ok(requests[0].names.includes('web_search'))
+    assert.equal(requests[0].names.includes('memory_save'), prompt === 'lookup')
+    if (prompt === 'lookup') {
+      const tool = requests.at(-1).messages.find((m) => m.role === 'tool')
+      assert.match(tool.content, /source https:\/\/example.com/)
+    } else if (prompt === 'delegate') {
+      assert.match(raw, /agent-1: child done/)
+      assert.match(raw, /progress/)
+      assert.ok(requests.some((r) => r.names.includes('send_message') && !r.names.includes('spawn_agent')))
+    } else {
+      const tools = requests.at(-1).messages.filter((m) => m.role === 'tool')
+      assert.equal(tools.length, 2)
+      assert.match(tools[0].content, /concurrent1/)
+      assert.match(tools[1].content, /concurrent2/)
+    }
+  })
+test('lmtp refuses project-local state before any files are created', () => {
+  const inside = join(cwd, 'state')
+  assert.throws(() =>
+    execFileSync(process.execPath, [resolve('dist/src/cli.js'), '--version'], {
+      cwd,
+      env: { PATH: process.env.PATH, HOME: tmp, LMTP_HOME: inside },
+      stdio: 'ignore',
+    }),
+  )
+  assert.ok(!existsSync(inside))
+})
+
+test('clear requires a stable branch, unchanged documents and explicit consent', async () => {
+  const { clearBranch } = await import('../dist/src/promotion.js')
+  const r = repo(cwd)
+  const file = join(r.path, r.local + '.promotion.json')
+  writeFileSync(file, JSON.stringify({ done: ['1'] }))
+  const ids = ['1', '2']
+  let removed = false
+  const bank = {
+    id: r.local,
+    ids: async () => [...ids],
+    remove: async () => {
+      removed = true
+    },
+  }
+  const valid = () => repo(cwd).local === r.local
+  const run = (confirm) => clearBranch(r, bank, valid, confirm)
+  assert.equal(
+    await run(async (title) => {
+      assert.match(title, /Not yet processed  1/)
+      assert.ok(title.includes(r.branch))
+      return false
+    }),
+    'Cancelled',
+  )
+  await assert.rejects(
+    run(async () => {
+      ids.push('3')
+      return true
+    }),
+    /changed/,
+  )
+  await assert.rejects(
+    run(async () => {
+      git('switch', '-qc', 'temp-clear')
+      return true
+    }),
+    /changed/,
+  )
+  git('switch', '-q', r.branch)
+  await assert.rejects(
+    clearBranch(r, { ...bank, id: r.global }, valid, async () => true),
+    /Invalid branch/,
+  )
+  await assert.rejects(new Bank({}, r.global).remove(), /Only branch/)
+  assert.equal(removed, false)
+  assert.equal(existsSync(file), true)
+  await run(async () => true)
+  assert.equal(removed, true)
+  assert.equal(existsSync(file), false)
+  const cmd = memory({ registerTool() {}, registerCommand() {}, on() {} }, defaults)
+  preferences(r, defaults, { enabled: true })
+  await assert.rejects(cmd({ cwd, mode: 'rpc', hasUI: true }, 'memory', 'clear'), /interactive/)
+})
+
+test('settings toggles persist under lmtp, keep tool scopes and apply immediately', async () => {
+  const { settingsExtension } = await import('../dist/extensions/settings.js')
+  const { configuration } = await import('../dist/src/home.js')
+  const cfg = configuration()
+  let active = ['bash', 'memory_save', 'web_search', 'web_fetch', 'spawn_agent', 'gortex']
+  const events = {},
+    commands = {}
+  settingsExtension(
+    {
+      on: (k, v) => (events[k] = v),
+      registerCommand: (k, v) => (commands[k] = v),
+      getActiveTools: () => active,
+      setActiveTools: (v) => (active = v),
+    },
+    cfg,
+    async () => {},
+  )
+  const choices = [
+    'Web Search',
+    'Enabled',
+    null,
+    'Subagents',
+    'Enabled',
+    null,
+    'Gortex',
+    'Enabled',
+    null,
+    'Context Compression',
+    'Bili',
+    null,
+    null,
+  ]
+  const ctx = {
+    cwd,
+    mode: 'tui',
+    hasUI: true,
+    ui: {
+      select: async (_, rows) => {
+        const next = choices.shift()
+        if (next) return rows.find((x) => x.startsWith(next))
+      },
+      notify: (msg) => assert.fail(msg),
+    },
+  }
+  events.session_start({}, ctx)
+  await commands['lmtp-settings'].handler('', ctx)
+  events.session_shutdown()
+  assert.deepEqual(active, ['bash', 'memory_save'])
+  const saved = configuration()
+  assert.equal(saved.search.enabled, false)
+  assert.equal(saved.gortex, false)
+  assert.equal(saved.subagents.enabled, false)
+  assert.equal(saved.compaction, 'billion')
+  assert.equal(saved.compressionPercent, 30)
+  assert.equal(existsSync(join(cwd, '.lmtp')), false)
+})
+
+test('secret input masks every render and validates endpoint and number fields', async () => {
+  const { field, endpoint, numberIn } = await import('../dist/src/settings-ui.js')
+  assert.throws(() => endpoint('https://user:key@example.org'))
+  assert.throws(() => numberIn('1.5', 1, 90))
+  const ui = {
+    custom: (fn) =>
+      new Promise((done) => {
+        const component = fn({ requestRender() {} }, { fg: (_, s) => s }, {}, done)
+        for (const c of 'dummy-key') component.handleInput(c)
+        const output = component.render(80).join('')
+        assert.doesNotMatch(output, /dummy/)
+        assert.match(output, /••••/)
+        component.handleInput('\r')
+      }),
+  }
+  assert.equal(await field(ui, 'Key', '', true), 'dummy-key')
+})
+
+test('Hindsight uses the Pi picker and saves only a model reference and effort', async () => {
+  const { configureMemory } = await import('../dist/src/memory-settings.js')
+  const { settings, configuredLLM } = await import('../dist/src/hindsight.js')
+  const { home, cfg } = settings()
+  const legacy = { provider: 'openai', baseUrl: 'https://example.org/v1', model: 'legacy' }
+  cfg.llm = legacy
+  writeFileSync(join(home, 'config.json'), JSON.stringify(cfg))
+  writeFileSync(join(home, 'credentials.json'), JSON.stringify({ apiKey: 'legacy-key' }))
+  const choices = [0, -1]
+  const model = { provider: 'mock', id: 'test', reasoning: true }
+  const ctx = {
+    ui: {
+      select: async (title, rows) =>
+        title === 'Effort' ? rows.find((r) => r === 'low') : rows[choices.shift()],
+      custom: async () => 'mock/test',
+      notify: (message, type) => {
+        if (type === 'error') assert.fail(message)
+      },
+    },
+    modelRegistry: {
+      getAvailable: () => [model],
+      find: (p, id) => (p === model.provider && id === model.id ? model : undefined),
+    },
+  }
+  assert.ok(configuredLLM(legacy))
+  assert.equal(await configureMemory(ctx), false)
+  assert.equal(settings().apiKey, 'legacy-key')
+  assert.deepEqual(settings().cfg.llm, legacy)
+  choices.push(0, 1, 5)
+  assert.equal(await configureMemory(ctx), true)
+  assert.equal(settings().apiKey, '')
+  assert.deepEqual(settings().cfg.llm, { provider: 'pi', baseUrl: '', model: 'mock/test', effort: 'low' })
+  assert.ok(configuredLLM(settings().cfg.llm))
+})
+
+test('Pi memory model translates Responses tool calls and JSON schemas across turns', async (t) => {
+  const { memoryCompletion } = await import('../dist/src/memory-model.js')
+  const agent = mkdtempSync(join(tmp, 'agent-'))
+  writeFileSync(
+    join(agent, 'models.json'),
+    JSON.stringify({
+      providers: {
+        fixture: {
+          api: 'openai-responses',
+          baseUrl: 'https://mock.invalid/v1',
+          apiKey: 'dummy',
+          models: [{ id: 'test', name: 'test', reasoning: true, contextWindow: 64000, maxTokens: 8192 }],
+        },
+      },
+    }),
+  )
+  const requests = []
+  t.mock.method(undici, 'fetch', async (_, init) => {
+    requests.push(JSON.parse(init.body))
+    const item =
+      requests.length === 1
+        ? { type: 'function_call', id: 'fc_1', call_id: 'call_1', name: 'lookup', arguments: '{}' }
+        : {
+            type: 'message',
+            id: 'msg_1',
+            role: 'assistant',
+            content: [{ type: 'output_text', text: '{"value":"blue"}' }],
+          }
+    const events = [
+      { type: 'response.output_item.done', output_index: 0, item },
+      { type: 'response.completed', response: { id: 'resp_1', status: 'completed' } },
+    ]
+    return new Response(events.map((e) => 'data: ' + JSON.stringify(e) + '\n\n').join(''), {
+      headers: { 'Content-Type': 'text/event-stream' },
+    })
+  })
+  const messages = [{ role: 'user', content: 'look up' }]
+  const tools = [
+    { type: 'function', function: { name: 'lookup', parameters: { type: 'object', properties: {} } } },
+  ]
+  const run = (extra) => memoryCompletion(agent, 'fixture/test', 'low', { messages, tools, ...extra })
+  const first = (await run({ tool_choice: { type: 'function', function: { name: 'lookup' } } })).choices[0]
+    .message
+  assert.equal(first.tool_calls[0].function.name, 'lookup')
+  assert.equal(requests[0].reasoning.effort, 'low')
+  assert.equal(requests[0].tool_choice.name, 'lookup')
+  messages.push(first, { role: 'tool', tool_call_id: first.tool_calls[0].id, content: 'blue' })
+  const schema = { name: 'Result', schema: { type: 'object', properties: { value: { type: 'string' } } } }
+  const next = await run({ response_format: { type: 'json_schema', json_schema: schema } })
+  assert.equal(requests[1].input.find((v) => v.type === 'function_call_output').call_id, 'call_1')
+  assert.equal(requests[1].text.format.name, 'Result')
+  assert.equal(JSON.parse(next.choices[0].message.content).value, 'blue')
+})
+
+test('native settings adapter preserves upstream rows and opens the selected group once', async () => {
+  const { SettingsSelectorComponent } = await import('@earendil-works/pi-coding-agent')
+  const { SettingsList } = await import('@earendil-works/pi-tui')
+  const { attachSettings, groups } = await import('../dist/src/settings-ui.js')
+  const calls = []
+  const detach = attachSettings(async (group) => {
+    calls.push(group)
+  })
+  try {
+    const original = { id: 'theme', label: 'Theme', currentValue: 'dark' }
+    const selector = Object.create(SettingsSelectorComponent.prototype)
+    selector.settingsList = new SettingsList(
+      [original],
+      10,
+      {},
+      () => {},
+      () => calls.push('cancel'),
+    )
+    const list = selector.getSettingsList()
+    assert.equal(list, selector.getSettingsList())
+    assert.equal(list.items.length, groups.length + 1)
+    assert.equal(list.items.at(-1), original)
+    list.items[3].submenu('', () => calls.push('close'))
+    await Promise.resolve()
+    assert.deepEqual(calls, ['close', 'cancel', 'Memory'])
+  } finally {
+    detach()
+  }
+})
+
+test('named built-ins show once on interactive startup and respect quiet mode', async () => {
+  const { plugins } = await import('../dist/src/plugins.js')
+  for (const show of [true, false]) {
+    const extensions = await plugins(structuredClone(defaults), show)
+    const messages = []
+    const ctx = { mode: 'tui', hasUI: true, ui: { notify: (m) => messages.push(m) } }
+    const starts = []
+    for (const entry of extensions) {
+      assert.ok(entry.name && entry.hidden)
+      await entry.factory({
+        registerCommand() {},
+        registerTool() {},
+        on(event, handler) {
+          if (event === 'session_start') starts.push(handler)
+        },
+      })
+    }
+    const announce = starts.at(-1)
+    await announce({ reason: 'startup' }, { ...ctx, mode: 'rpc' })
+    await announce({ reason: 'reload' }, ctx)
+    await announce({ reason: 'startup' }, ctx)
+    assert.deepEqual(
+      messages,
+      show ? ['[Extensions]\n WebSearch, Settings, Memory, Subagents, Gortex, Context'] : [],
+    )
+  }
+})
+test('update routes pi separately from package and catalog updates', async () => {
+  const { updateTarget } = await import('../dist/src/update.js')
+  for (const args of [[], ['pi'], ['self'], ['--self']])
+    assert.deepEqual(updateTarget(['update', ...args]), { force: false, all: false, check: false })
+  assert.equal(updateTarget(['update', '--check']).check, true)
+  assert.equal(updateTarget(['update', '--all', '--force']).all, true)
+  for (const args of [['--help'], ['--extension', 'pi'], ['--extensions'], ['--models'], ['npm:test']])
+    assert.equal(updateTarget(['update', ...args]), undefined)
+  assert.throws(() => updateTarget(['update', '--unknown']))
+})
+
+test('failed install rolls back, successful install preserves local sources', async () => {
+  const { installCandidate } = await import('../dist/src/update.js')
+  const base = mkdtempSync(join(tmp, 'app-'))
+  const stage = join(base, 'build')
+  mkdirSync(stage)
+  writeFileSync(join(base, 'local'), 'mine')
+  const names = ['node_modules', 'dist', 'package-lock.json', 'package.json']
+  for (const name of names) {
+    writeFileSync(join(base, name), 'previous')
+    if (name !== 'package-lock.json') writeFileSync(join(stage, name), 'next')
+  }
+  assert.throws(() => installCandidate(base, stage))
+  for (const name of names) assert.equal(readFileSync(join(base, name), 'utf8'), 'previous')
+  writeFileSync(join(stage, 'package-lock.json'), 'next')
+  installCandidate(base, stage)
+  for (const name of names) assert.equal(readFileSync(join(base, name), 'utf8'), 'next')
+  assert.equal(readFileSync(join(base, 'local'), 'utf8'), 'mine')
+})
+
+test('lmtp reports the installed pi version from an unrelated working tree', () => {
+  const before = git('status', '--porcelain')
+  const home = join(tmp, 'version')
+  const output = join(tmp, 'version.txt')
+  const fd = openSync(output, 'w')
+  try {
+    execFileSync(process.execPath, [resolve('dist/src/cli.js'), '--version'], {
+      cwd,
+      stdio: ['inherit', fd, 'inherit'],
+      env: { PATH: process.env.PATH, HOME: tmp, LMTP_HOME: home },
+    })
+  } finally {
+    closeSync(fd)
+  }
+  const result = readFileSync(output, 'utf8')
+  const manifest = JSON.parse(
+    readFileSync('node_modules/@earendil-works/pi-coding-agent/package.json', 'utf8'),
+  )
+  assert.equal(result.trim(), manifest.version)
+  assert.equal(git('status', '--porcelain'), before)
+})
+
+test('WSL avoids color queries in both pi screens and preserves ordinary input', async () => {
+  const { TuiAltScreen, TuiMainScreen, ProcessTerminal, StdinBuffer } = await import('@earendil-works/pi-tui')
+  const { useWslTerminalColors } = await import('../dist/src/terminal.js')
+  const screens = [TuiAltScreen, TuiMainScreen]
+  const start = ProcessTerminal.prototype.start
+  const processInput = StdinBuffer.prototype.process
+  const originals = screens.map((screen) =>
+    Object.getOwnPropertyDescriptor(screen.prototype, 'queryTerminalColors'),
+  )
+  try {
+    useWslTerminalColors()
+    assert.equal(ProcessTerminal.prototype.start, start)
+    assert.equal(StdinBuffer.prototype.process, processInput)
+    for (const Screen of screens) {
+      const writes = []
+      const screen = new Screen({ write: (data) => writes.push(data), columns: 100, rows: 40 })
+      assert.deepEqual(await screen.queryTerminalColors({ timeoutMs: 10 }), {})
+      assert.deepEqual(writes, [])
+    }
+    const received = []
+    const buffer = new StdinBuffer()
+    buffer.on('data', (key) => received.push(key))
+    buffer.on('paste', (text) => received.push(text))
+    buffer.process('34')
+    buffer.process('2f2f')
+    buffer.process('\x1b[200~342f2f\x1b[201~')
+    assert.equal(received.join(''), '342f2f342f2f')
+  } finally {
+    screens.forEach((screen, i) => {
+      if (originals[i]) Object.defineProperty(screen.prototype, 'queryTerminalColors', originals[i])
+      else delete screen.prototype.queryTerminalColors
+    })
+  }
+})

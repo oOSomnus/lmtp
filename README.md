@@ -1,0 +1,45 @@
+# lmtp
+
+English · [简体中文](README.zh-CN.md)
+
+lmtp is a terminal coding agent built on [Pi](https://github.com/earendil-works/pi). It can search the web, trace callers in a codebase and delegate work to subagents. With memory enabled, notes stay on the current branch until you ask the model to review them for sharing across the repository.
+
+## Run from source
+
+Install Node.js 24.12 or later, npm and Git. The commands below assume a Unix shell. Linux x64 is the primary test platform.
+
+```sh
+git clone https://github.com/oOSomnus/lmtp.git
+cd lmtp
+npm ci --ignore-scripts
+npm run build
+./dist/src/cli.js
+```
+
+1. In lmtp, run `/login` for a built-in provider or [add a custom provider](docs/settings.md). lmtp uses its own credentials under `~/.lmtp`.
+2. Run `/model` to choose a model. Try asking “Where does this CLI register its extensions?”
+3. Exit with `/quit`. To use lmtp in another project, launch it from that project's directory.
+
+If `~/.local/bin` is on your PATH, run these commands from the lmtp checkout once. Keep the checkout and its dependencies in place.
+
+```sh
+mkdir -p "$HOME/.local/bin"
+ln -s "$PWD/dist/src/cli.js" "$HOME/.local/bin/lmtp"
+```
+
+## What runs by default
+
+- **Web search** uses built-in SearXNG on first search. Queries can reach external search engines. **Gortex** downloads a code indexer on first use. See [requirements and settings](docs/settings.md) to configure or disable either tool.
+- **Subagents** share your working directory. Commands and extensions have your user's filesystem permissions. Start lmtp in a project you trust.
+- **Memory** is off. To try it, follow the [branch memory guide](docs/memory.md) in a Git repository on a named branch.
+
+## Documentation
+
+- [Models, tools, data storage and troubleshooting](docs/settings.md)
+- [Branch memory, promotion and cleanup](docs/memory.md)
+- [Updating lmtp and Pi](docs/updates.md)
+- [Contributing and running tests](CONTRIBUTING.md)
+
+## License
+
+[MIT](LICENSE)

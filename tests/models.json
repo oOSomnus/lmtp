@@ -1,0 +1,10 @@
+{
+  "providers": {
+    "mock": {
+      "baseUrl": "https://mock.invalid/v1",
+      "api": "openai-completions",
+      "apiKey": "dummy",
+      "models": [{ "id": "test", "name": "Test", "contextWindow": 100000, "maxTokens": 4096 }]
+    }
+  }
+}

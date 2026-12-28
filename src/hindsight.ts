@@ -1,0 +1,244 @@
+import { createHash, createHmac, randomBytes } from 'node:crypto'
+import { closeSync, existsSync, openSync, readFileSync, writeFileSync, chmodSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { spawn } from 'node:child_process'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { Agent, fetch } from 'undici'
+import { dir, json } from './home.js'
+
+const direct = new Agent({ connect: { timeout: 1500 } })
+const hostScript = resolve(import.meta.dirname, '../../scripts/hindsight.py')
+export const hash = (s: string) => createHash('sha256').update(s).digest('hex')
+export function settings() {
+  const home = dir('hindsight')
+  const cfg = json(join(home, 'config.json'), {
+    llm: { provider: 'pi', baseUrl: '', model: '', effort: 'default' },
+    embeddings: { provider: 'local', model: '', source: '' },
+    reranker: { provider: 'local' },
+  })
+  const path = join(home, 'credentials.json')
+  const { apiKey } = json(path, { apiKey: '' })
+  chmodSync(path, 0o600)
+  return { home, cfg, apiKey }
+}
+export function configuredLLM(llm: ReturnType<typeof settings>['cfg']['llm']) {
+  return (
+    !!llm.model &&
+    (llm.provider === 'pi'
+      ? llm.model.includes('/')
+      : llm.provider === 'openai' && /^https?:\/\//.test(llm.baseUrl))
+  )
+}
+export function serviceEnvironment(revision: string) {
+  const sub = (name: string) => dir('hindsight', name)
+  const env: Record<string, string> = {
+    HOME: sub('home'),
+    PATH: process.env.PATH!,
+    LANG: 'C.UTF-8',
+    LMTP_REVISION: revision,
+    XDG_DATA_HOME: sub('data'),
+    XDG_CACHE_HOME: sub('cache'),
+    XDG_CONFIG_HOME: sub('config'),
+    XDG_STATE_HOME: sub('state'),
+    XDG_RUNTIME_DIR: sub('runtime'),
+    TMPDIR: sub('tmp'),
+    HF_HOME: sub('models'),
+    HF_HUB_DISABLE_TELEMETRY: '1',
+    HF_HUB_DISABLE_XET: '1',
+    UV_NO_CONFIG: '1',
+    UV_CACHE_DIR: sub('cache/uv'),
+    UV_PYTHON_INSTALL_DIR: sub('python'),
+    UV_SYSTEM_CERTS: 'true',
+    TIKTOKEN_CACHE_DIR: sub('cache/tiktoken'),
+    LITELLM_LOCAL_MODEL_COST_MAP: 'True',
+    PYTHONNOUSERSITE: '1',
+    DO_NOT_TRACK: '1',
+    NO_PROXY: '127.0.0.1,localhost',
+  }
+  for (const key of ['HTTPS_PROXY', 'HTTP_PROXY', 'SSL_CERT_FILE', 'NODE_USE_ENV_PROXY'])
+    if (process.env[key]) env[key] = process.env[key]!
+  return env
+}
+export class LocalService {
+  constructor(
+    readonly origin: string,
+    private token: string,
+  ) {}
+  async call<T>(
+    path: string,
+    body?: unknown,
+    method = body === undefined ? 'GET' : 'POST',
+    signal?: AbortSignal,
+  ): Promise<T> {
+    const res = await fetch(this.origin + path, {
+      dispatcher: direct,
+      redirect: 'error',
+      method,
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + this.token },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.any([AbortSignal.timeout(180000), ...(signal ? [signal] : [])]),
+    })
+    if (!res.ok) {
+      await res.body?.cancel()
+      throw Error('Hindsight HTTP ' + res.status + ' ' + path.split('/').at(-1))
+    }
+    return (await res.json()) as T
+  }
+}
+let startup: Promise<LocalService> | undefined
+export function service() {
+  return (startup ??= launch().finally(() => {
+    startup = undefined
+  }))
+}
+async function launch() {
+  const { home, cfg, apiKey } = settings()
+  if (!configuredLLM(cfg.llm)) throw Error('Select a Hindsight model via /settings → Memory')
+  const runtime = dir('hindsight', 'runtime')
+  const tokenFile = join(runtime, 'token')
+  try {
+    writeFileSync(tokenFile, randomBytes(32).toString('hex'), { mode: 0o600, flag: 'wx' })
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
+  }
+  const token = readFileSync(tokenFile, 'utf8')
+  if (!/^[0-9a-f]{64}$/.test(token)) throw Error('Invalid Hindsight instance token')
+  const shared = cfg.llm.provider === 'pi'
+  const bridge = resolve(import.meta.dirname, 'memory-bridge.js')
+  const revision = createHmac('sha256', token)
+    .update(JSON.stringify(cfg))
+    .update(apiKey)
+    .update(readFileSync(hostScript))
+    .update(process.env.HTTPS_PROXY || '')
+    .update(process.env.HTTP_PROXY || '')
+    .update(shared ? readFileSync(resolve(import.meta.dirname, 'network.js')) : '')
+    .update(shared ? readFileSync(bridge) : '')
+    .update(shared ? readFileSync(resolve(import.meta.dirname, 'memory-model.js')) : '')
+    .digest('hex')
+  const env = serviceEnvironment(revision)
+  if (shared) {
+    env.LMTP_NODE = process.execPath
+    env.LMTP_MEMORY_BRIDGE = bridge
+  }
+  const file = join(runtime, 'server.json')
+  async function probe() {
+    if (!existsSync(file)) return
+    const { port } = JSON.parse(readFileSync(file, 'utf8'))
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return
+    const api = new LocalService('http://127.0.0.1:' + port, token)
+    const nonce = randomBytes(24).toString('hex')
+    const res = await fetch(api.origin + '/lmtp/probe', {
+      dispatcher: direct,
+      redirect: 'error',
+      headers: { 'x-lmtp-challenge': nonce },
+      signal: AbortSignal.timeout(1500),
+    }).catch(() => null)
+    if (!res) return
+    const proof = (await res.json()) as { proof: string; revision: string }
+    if (
+      proof.proof !==
+      createHmac('sha256', token)
+        .update(nonce + proof.revision)
+        .digest('hex')
+    )
+      throw Error('Unrecognized Hindsight instance')
+    if (proof.revision === env.LMTP_REVISION) return api
+    await api.call('/lmtp/stop', {})
+    for (let i = 0; i < 100 && existsSync(file); i++) await sleep(150)
+    if (existsSync(file)) throw Error('Waiting for previous memory service to stop')
+  }
+  const ready = await probe()
+  if (ready) return ready
+  const log = join(dir('hindsight', 'logs'), 'server.log')
+  const fd = openSync(log, 'a', 0o600)
+  const proc = spawn('python3', ['-I', hostScript], {
+    cwd: home,
+    env,
+    detached: true,
+    stdio: ['ignore', fd, fd],
+  })
+  closeSync(fd)
+  let failed = false
+  proc.on('error', () => {
+    failed = true
+  })
+  proc.unref()
+  for (let i = 0; i < 1800 && !failed; i++) {
+    await sleep(500)
+    const api = await probe()
+    if (api) return api
+    if (proc.exitCode !== null && proc.exitCode !== 0) break
+  }
+  throw Error('Hindsight startup failed. See ' + log)
+}
+export type Hit = { id: string; text: string; document_id?: string; type?: string }
+export type Entry = { text: string; file: string; head: string; branch: string; source: string }
+export class Bank {
+  constructor(
+    readonly api: LocalService,
+    readonly id: string,
+  ) {}
+  private call<T>(path: string, body?: unknown, method?: string, signal?: AbortSignal) {
+    return this.api.call<T>('/v1/default/banks/' + this.id + path, body, method, signal)
+  }
+  async remove() {
+    if (!this.id.startsWith('b-')) throw Error('Only branch banks can be cleared')
+    const response = await this.call<{ success: boolean }>('', undefined, 'DELETE')
+    if (!response.success) throw Error('Hindsight deletion failed')
+  }
+  async configure(auto: boolean) {
+    await this.call('', {}, 'PUT')
+    await this.call('/config', { updates: { enable_auto_consolidation: auto } }, 'PATCH')
+  }
+  async save(entry: Entry) {
+    const { text, ...metadata } = entry
+    const id = hash(text)
+    const response = await this.call<{ success: boolean }>('/memories', {
+      items: [{ content: text, metadata, document_id: id }],
+      async: false,
+    })
+    if (!response.success) throw Error('Hindsight retain failed')
+    return id
+  }
+  async recall(query: string, signal?: AbortSignal) {
+    return (
+      await this.call<{ results: Hit[] }>(
+        '/memories/recall',
+        { query, budget: 'low', max_tokens: 1600 },
+        'POST',
+        signal,
+      )
+    ).results
+  }
+  async reflect(query: string, signal?: AbortSignal) {
+    return (
+      await this.call<{ text: string }>(
+        '/reflect',
+        { query, budget: 'low', max_tokens: 1400 },
+        'POST',
+        signal,
+      )
+    ).text
+  }
+  async consolidate() {
+    const { operation_id } = await this.call<{ operation_id: string }>('/consolidate', {})
+    return operation_id
+  }
+  async operations() {
+    const data = await this.call<{ operations: { id: string; status: string; operation_type: string }[] }>(
+      '/operations?limit=5',
+    )
+    return data.operations.map(({ id, status, operation_type }) => ({ id, status, operation_type }))
+  }
+  async ids() {
+    const ids: string[] = []
+    for (;;) {
+      const page = await this.call<{ items: { id: string }[] }>('/documents?limit=100&offset=' + ids.length)
+      ids.push(...page.items.map((x) => x.id))
+      if (page.items.length < 100) return ids
+    }
+  }
+  async document(id: string) {
+    return this.call<{ original_text: string; document_metadata: Omit<Entry, 'text'> }>('/documents/' + id)
+  }
+}

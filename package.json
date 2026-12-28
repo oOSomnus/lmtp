@@ -1,0 +1,53 @@
+{
+  "name": "lmtp",
+  "version": "0.1.0",
+  "description": "A Pi-based terminal coding agent with branch-aware memory, web search and subagents",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/oOSomnus/lmtp.git"
+  },
+  "type": "module",
+  "piConfig": {
+    "name": "lmtp",
+    "configDir": ".lmtp"
+  },
+  "bin": {
+    "lmtp": "dist/src/cli.js"
+  },
+  "engines": {
+    "node": ">=24.12.0"
+  },
+  "files": [
+    "src",
+    "extensions",
+    "dist",
+    "scripts"
+  ],
+  "scripts": {
+    "build": "tsc && chmod +x dist/src/cli.js",
+    "test": "npm run build && node tests/core.test.js",
+    "prepack": "npm run build",
+    "upstream:check": "npm run build && node dist/src/cli.js update --check",
+    "upstream:update": "npm run build && node dist/src/cli.js update",
+    "test:bili": "npm run build && node tests/bili.integration.js",
+    "format": "prettier --write src extensions tests",
+    "test:gortex": "npm run build && node tests/gortex.integration.js",
+    "test:memory": "npm run build && node tests/hindsight.integration.js"
+  },
+  "dependencies": {
+    "@earendil-works/pi-ai": "1.12.0",
+    "@earendil-works/pi-coding-agent": "1.12.0",
+    "@modelcontextprotocol/sdk": "^1.25.0",
+    "billion-context": "0.1.219",
+    "ipaddr.js": "2.2.0",
+    "typebox": "1.3.27",
+    "undici": "8.12.4",
+    "@earendil-works/pi-tui": "1.12.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "prettier": "3.10.3",
+    "typescript": "^5.9.3"
+  }
+}

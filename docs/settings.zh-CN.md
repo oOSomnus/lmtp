@@ -1,0 +1,67 @@
+# 配置与排障
+
+[English](settings.md) · 简体中文 · [lmtp](../README.zh-CN.md)
+
+打开 `/settings` 选择 lmtp 分组，或直接运行 `/lmtp-settings`。使用方向键和回车键操作。多数选项即时保存，在供应商或 Hindsight 编辑页按 Esc 会放弃当前草稿。
+
+## 模型与供应商
+
+1. 使用内置供应商时，运行 `/login`。添加自定义供应商时，进入 **Models & Providers → Custom providers → Add provider**，输入唯一的供应商 ID。
+2. 自定义供应商可选 `openai-completions`、`openai-responses` 或 `anthropic-messages`。填写服务地址和所需密钥。修改地址会清空草稿中的密钥。
+3. 选择 **Fetch models** 获取模型列表，或用 **Add model manually** 手动添加。核对上下文窗口、输出上限、推理及图片能力，依次选择 **Apply to draft** 和 **Save provider**。
+4. 在 **Models & Providers** 使用 **Test model** 发送简短请求。用 **Main model** 和 **Effort** 设置对话模型和推理等级，也可以使用 `/model` 和 `/thinking`。
+
+模型以 `provider/model-id` 显示。搜索、子代理和[记忆](memory.zh-CN.md)可分别选择模型。测试和后台任务可能产生模型费用。
+
+## 联网搜索
+
+**Web Search → Enabled** 同时控制 `web_search` 和 `web_fetch`。默认的 **Engine only** 模式直接使用所选引擎。
+
+| 引擎 | 配置 |
+| --- | --- |
+| 内置 SearXNG（默认） | 留空 SearXNG 地址。在 Linux 或 WSL 中安装 Python 3.12+，并准备 uv 或 venv 与 pip。 |
+| 自定义 SearXNG | 填写服务地址，如 `http://localhost:8888/`，在服务端启用 JSON 输出。 |
+| Brave | 将 **Fallback** 切换为 Brave，填写 Brave Search API 密钥。 |
+
+**Test engine** 单独测试引擎。首次使用或测试内置引擎时，lmtp 从 GitHub 下载固定版本的 SearXNG，校验 SHA-256 并安装依赖。该本地服务可能将查询转发给 Bing、Yahoo、360 搜索、Yandex、Startpage 和 Mojeek。启动失败时查看 lmtp 数据目录中的 `searxng/service.log`。
+
+要优先使用模型，请设置 **Search model**。切换模型后需重新选择 **Effort**。用 **Test search** 测试整个流程。请求失败、超时或回答没有 HTTP(S) 链接时，系统会改用引擎。请核实返回的链接。
+
+`web_fetch` 直连公开的 HTTP(S) 页面，不经过搜索引擎和代理。它限制重定向次数与响应大小，并拒绝私网地址。
+
+## 子代理与代码索引
+
+**Subagents** 默认提供 4 个名额，可设置为 1–64。子代理默认继承主模型，切换子代理模型会将推理等级重置为 **inherit**。子代理能编辑相同的文件，分派任务时请避免重叠。关闭创建功能后，已有子代理仍可使用。
+
+主代理使用 `spawn_agent`、`send_message`、`list_agents`、`wait_agent` 和 `close_agent` 管理任务。请让主代理关闭已完成的子代理以释放名额。子代理不能继续创建子代理。
+
+**Gortex** 需要 Git 工作树和 tar。首次使用时，lmtp 会下载并校验适用于 Linux 或 macOS 的 amd64 或 arm64 版 [Gortex](https://github.com/zzet/gortex)。结果过时时，可查看 **Service and index status** 或选择 **Refresh index**。会话结束后守护进程可能继续运行。
+
+## 上下文压缩
+
+使用 `/context status` 查看当前模式，使用 `/context billion` 启用 [billion-context](https://github.com/ranxianglei/billion-context)，或用 `/context pi` 恢复默认模式。重启 lmtp 后生效。
+
+**Context Compression** 下的 Bili 阈值决定何时提示压缩，范围为 1–90%，默认 30%。实际用量可能超过阈值。启用 Bili 后，lmtp 启动时会按设置生成 `bili/billion-context.json`。插件加载失败时，本次会话使用 Pi。
+
+## 数据与凭据
+
+默认数据目录为 `~/.lmtp`。如需独立配置，请在启动前将 `LMTP_HOME` 设为 Git 工作树之外的固定路径。相对路径会按启动目录解析。
+
+```sh
+LMTP_HOME="$HOME/.lmtp-work" lmtp
+```
+
+- `config.json` 保存工具设置和已填写的 Brave 密钥。`agent/` 保存供应商凭据、模型、会话、技能和扩展。界面会遮罩密钥，仍需保护磁盘上的文件。
+- `projects/` 按工作目录隔离 Pi 设置。`repositories/` 保存仓库记忆开关、审计和提炼进度。`hindsight/` 存放记忆数据。
+
+**找不到凭据或 Git 身份？** lmtp 会重定向 HOME、XDG 和临时目录，并清除许多继承的供应商环境变量。请使用 `/login` 或供应商编辑页。Shell 命令使用独立的主目录，可能需要单独配置 Git 身份。这些设置不会限制文件访问权限。
+
+**项目指令未生效？** lmtp 关闭了上下文文件和技能的自动发现，包括 AGENTS.md 和 CLAUDE.md，并显式加载 `agent/skills/` 下的技能。需要时请让代理读取项目指令。
+
+**会话或启动参数被拒绝？** 请给 `--session` 或 `--fork` 传入会话 ID。外部会话路径及 `--agent-dir`、`--session-dir`、`--api-key` 参数会被拒绝。可用 `--continue` 或 `--resume` 恢复会话，用 `-p` 执行单次提问。
+
+## 代理与 WSL
+
+在 Windows 和 WSL 上，lmtp 优先读取 Windows 用户的手动代理设置，其次读取 `HTTP_PROXY`、`HTTPS_PROXY` 和 `NO_PROXY`（也支持小写），并将回环地址加入直连列表。修改后请重启。设置 `NODE_USE_ENV_PROXY=0` 可关闭 lmtp 的自动代理配置。子进程仍可能读取代理环境变量。
+
+暂不支持 PAC 脚本。请确认 WSL 能访问 Windows 代理地址。WSL 交互会话使用 ANSI 调色板，以免终端颜色查询的回包进入输入框。

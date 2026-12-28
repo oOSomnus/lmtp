@@ -1,0 +1,67 @@
+# Settings and troubleshooting
+
+English · [简体中文](settings.zh-CN.md) · [lmtp](../README.md)
+
+Open `/settings` and select the lmtp group, or run `/lmtp-settings` directly. Use the arrow keys and Enter. Most choices save immediately. Esc discards an open provider or Hindsight draft.
+
+## Models & Providers
+
+1. For a built-in provider, run `/login`. For a custom one, open **Models & Providers → Custom providers → Add provider** and choose a unique ID.
+2. For a custom provider, select `openai-completions`, `openai-responses` or `anthropic-messages`. Enter the base URL and any required API key. Changing the URL clears the draft key.
+3. Choose **Fetch models** or **Add model manually**. Check the context window, output limit, reasoning and image support. Select **Apply to draft**, then **Save provider**.
+4. Under **Models & Providers**, use **Test model** to send a short request. Choose **Main model** and **Effort** for chat. You can also use `/model` and `/thinking`.
+
+Model IDs appear as `provider/model-id`. Search, subagents and [memory](memory.md) have separate model selectors. Tests and background tasks can incur provider charges.
+
+## Web Search
+
+**Web Search → Enabled** controls both `web_search` and `web_fetch`. The default **Engine only** sends searches directly to the selected engine.
+
+| Engine | Setup |
+| --- | --- |
+| Built-in SearXNG (default) | Leave the SearXNG URL empty. Use Linux or WSL with Python 3.12+ and uv, or venv and pip. |
+| Custom SearXNG | Enter a base URL such as `http://localhost:8888/`. Enable JSON output on the server. |
+| Brave | Switch **Fallback** to Brave and enter a Brave Search API key. |
+
+**Test engine** runs the engine alone. The first built-in search or test downloads a pinned SearXNG archive from GitHub, verifies its SHA-256 checksum and installs dependencies. The local service can forward queries to Bing, Yahoo, 360 Search, Yandex, Startpage and Mojeek. If startup fails, inspect `searxng/service.log` under the lmtp data directory.
+
+To try a model first, set **Search model** and select **Effort** again after changing models. **Test search** exercises the full route. A failed request, timeout or answer without an HTTP(S) URL triggers the engine. Check the returned links yourself.
+
+`web_fetch` reads public HTTP(S) pages directly, bypassing the search engine and proxy. It limits redirects and response size and rejects private network addresses.
+
+## Subagents and code indexing
+
+**Subagents** defaults to four slots (range 1–64). Workers inherit the main model unless you choose another. Changing the worker model resets effort to **inherit**. Workers can edit the same files, so assign separate tasks. Disabling creation leaves existing workers available.
+
+The agent uses `spawn_agent`, `send_message`, `list_agents`, `wait_agent` and `close_agent`. Ask it to close finished workers to free slots. Workers cannot spawn more agents.
+
+**Gortex** requires a Git worktree and tar. On first use, lmtp downloads and checks a [Gortex](https://github.com/zzet/gortex) binary for Linux or macOS on amd64 or arm64. Check **Service and index status** or choose **Refresh index** if results are stale. The daemon can outlive a session.
+
+## Context Compression
+
+Run `/context status` to see the active mode. Use `/context billion` for [billion-context](https://github.com/ranxianglei/billion-context) or `/context pi` for the default. Restart lmtp to apply changes.
+
+Under **Context Compression**, the Bili threshold (1–90%, default 30%) determines when to prompt for compression. Usage can exceed it. lmtp regenerates `bili/billion-context.json` on startup with Bili enabled. If the plugin fails to load, that session uses Pi.
+
+## Data and credentials
+
+The default data directory is `~/.lmtp`. For a separate profile, set `LMTP_HOME` to a stable path outside Git worktrees before launching. Relative paths resolve from the launch directory.
+
+```sh
+LMTP_HOME="$HOME/.lmtp-work" lmtp
+```
+
+- `config.json` stores tool preferences and any Brave key. `agent/` holds provider credentials, models, sessions, skills and extensions. Keep these files private even when keys appear masked in the UI.
+- `projects/` separates Pi settings by working directory. `repositories/` tracks repository memory preferences, audits and promotion progress. `hindsight/` stores memory data.
+
+**Missing credentials or Git identity?** lmtp redirects HOME, XDG and temporary storage and removes many inherited provider variables. Use `/login` or the provider editor. Shell commands see a private home and may need their own Git configuration. This isolation does not restrict filesystem access.
+
+**Missing project instructions?** lmtp disables automatic context-file and skill discovery, including AGENTS.md and CLAUDE.md. It explicitly loads skills from `agent/skills/`. Ask the agent to read project instructions when needed.
+
+**Session or startup flags rejected?** Use a session ID with `--session` or `--fork`. External session paths and the `--agent-dir`, `--session-dir` and `--api-key` flags are blocked. Use `--continue` or `--resume` for existing sessions and `-p` for a single prompt.
+
+## Proxy and WSL
+
+On Windows and WSL, lmtp first checks the Windows user's manual proxy. Otherwise it reads `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` (lowercase also works). It adds loopback addresses to the bypass list. Restart after changes. Set `NODE_USE_ENV_PROXY=0` to disable lmtp's automatic proxy setup. Child processes may still read proxy variables.
+
+PAC scripts are unsupported. Check that WSL can reach the Windows proxy address. WSL interactive sessions use the ANSI palette to avoid terminal color replies appearing in the prompt.

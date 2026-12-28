@@ -1,0 +1,47 @@
+import { settingsExtension } from '../extensions/settings.js'
+import type { ExtensionFactory, InlineExtension } from '@earendil-works/pi-coding-agent'
+import type { Config } from './home.js'
+import { search } from '../extensions/search.js'
+import { memory } from '../extensions/memory.js'
+import { gortex } from '../extensions/gortex.js'
+import { compression, context } from '../extensions/context.js'
+import { subagents } from '../extensions/subagents.js'
+
+export async function plugins(cfg: Config, showStartup = true): Promise<InlineExtension[]> {
+  const factories: InlineExtension[] = []
+  const loaded = new Set<string>()
+  function add(name: string, factory: ExtensionFactory, label = name) {
+    factories.push({
+      name,
+      hidden: true,
+      async factory(pi) {
+        await factory(pi)
+        loaded.add(label)
+      },
+    })
+  }
+
+  add('WebSearch', (pi) => search(pi, cfg.search))
+  add(
+    'Settings',
+    (pi) => {
+      settingsExtension(pi, cfg, memory(pi, cfg)!)
+      pi.on('session_start', (event, ctx) => {
+        if (showStartup && event.reason === 'startup' && ctx.mode === 'tui' && ctx.hasUI)
+          ctx.ui.notify('[Extensions]\n ' + [...loaded].join(', '))
+      })
+    },
+    'Settings, Memory',
+  )
+  add('Subagents', (pi) => subagents(pi, cfg))
+  add('Gortex', gortex)
+  try {
+    const bili = await compression(cfg)
+    if (bili) add('BillionContext', bili)
+  } catch {
+    cfg.compaction = 'pi'
+    console.error('Bili unavailable. Using pi compaction.')
+  }
+  add('Context', context(cfg))
+  return factories
+}
