@@ -1,3 +1,4 @@
+import { roles, modes } from '../src/roles.js'
 import { SettingsManager, type ExtensionAPI, type ExtensionContext } from '@earendil-works/pi-coding-agent'
 import { dir, type Config } from '../src/home.js'
 import { save } from '../src/preferences.js'
@@ -36,6 +37,8 @@ export function settingsExtension(
       web_fetch: cfg.search.enabled,
       gortex: cfg.gortex,
       spawn_agent: cfg.subagents.enabled,
+      resume_agent: cfg.subagents.enabled,
+      list_roles: cfg.subagents.enabled,
     }
     const rest = pi.getActiveTools().filter((t) => !Object.hasOwn(enabled, t))
     pi.setActiveTools([...rest, ...available.filter((t) => enabled[t])])
@@ -176,6 +179,10 @@ export function settingsExtension(
           'Model · ' + (a.model || 'Inherit'),
           'Effort · ' + a.effort,
           'Max agents · ' + a.max,
+          'Default isolation · ' + a.isolation,
+          'Role overrides',
+          'Clean unused worktrees · ' + on(a.autoCleanup),
+          'Task progress · ' + on(a.showTasks),
         )
         if (n < 0) return false
         const next = { ...a }
@@ -190,6 +197,41 @@ export function settingsExtension(
           const v = await field(ui, 'Max agents (1–64)', String(a.max))
           if (v !== undefined) next.max = numberIn(v, 1, 64)
         }
+        if (n === 4) next.isolation = (await ui.select('Default isolation', modes)) ?? a.isolation
+        if (n === 5) {
+          const profiles = roles(cfg)
+          const name = await ui.select('Role', [...profiles.keys()])
+          if (!name) return true
+          const current = profiles.get(name)!
+          const role = { ...a.roles[name] }
+          const option = await menu(ui, name, [
+            'Model · ' + (current.model || 'Default'),
+            'Effort · ' + (current.effort || 'Default'),
+            'Isolation · ' + (current.isolation || a.isolation),
+            'Reset overrides',
+          ])
+          if (option === 0) {
+            const key = await selectModel(ctx, current.model || '', 'Default')
+            if (key === undefined) return true
+            if (key) role.model = key
+            else delete role.model
+            delete role.effort
+          }
+          if (option === 1) {
+            const effort = await ui.select('Effort', [
+              'Default',
+              'inherit',
+              ...levels(ctx, current.model || a.model),
+            ])
+            if (effort === 'Default') delete role.effort
+            else if (effort) role.effort = effort
+          }
+          if (option === 2) role.isolation = (await ui.select('Isolation', modes)) ?? role.isolation
+          next.roles = { ...a.roles, [name]: role }
+          if (option === 3 || !Object.keys(role).length) delete next.roles[name]
+        }
+        if (n === 6) next.autoCleanup = !a.autoCleanup
+        if (n === 7) next.showTasks = !a.showTasks
         if (JSON.stringify(a) !== JSON.stringify(next)) {
           save(cfg, { subagents: next })
           sync()
@@ -242,7 +284,7 @@ export function settingsExtension(
         break
       }
       case 'pstack': {
-        if (await choose('Enabled · ' + on(cfg.pstack)) < 0) return false
+        if ((await choose('Enabled · ' + on(cfg.pstack))) < 0) return false
         save(cfg, { pstack: !cfg.pstack })
         ui.notify('Restart lmtp to apply the pstack setting')
         break
