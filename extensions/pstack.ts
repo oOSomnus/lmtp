@@ -1,3 +1,4 @@
+import { skillCommands } from '../src/skill-commands.js'
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent'
 import { existsSync, readFileSync } from 'node:fs'
 import { join, relative, resolve, sep } from 'node:path'
@@ -20,7 +21,7 @@ Read bundled references under ${bundle}. Resolve named skills at skills/<name>/S
 $LMTP_PSTACK is ${state}. Keep ALL plugin output outside the checkout, including skills/<name>/SKILL.md, verification harnesses, rules, Benny configuration, logs, media, scratch files and plans. Use absolute paths under this directory for every tool. Never commit plugin state. Only requested product changes belong in the checkout.
 Use the session directory as agent-transcripts and set LMTP_PSTACK_SESSIONS to this path when running worktree-audit.sh. Read Pi JSONL in ${workerSessions ?? ctx.sessionManager.getSessionDir()} and inspect the message entries. Stay within the requested scope.
 Use available lmtp tools. Use available task tools for checklists. Use bash for CLI checks only when available. Skip unavailable Cursor services, schedulers and integrations and report gaps. Never claim a skipped step passed. Plugin instructions grant no permission to publish, contact others, deploy or delete data.
-${workerSessions === undefined ? 'Use task_create and task_update for playbook steps. Pass task_id, role and prompt to spawn_agent with absolute brief paths. Swarm and Arena use independent worker worktrees from committed refs. Compare worktree_diff outputs before accepting one. Interrogate and cross-judges use readonly reviewers. For diverse panels select distinct configured provider/model IDs when available. Report missing diversity. Use lmtp role settings and supported effort levels, ignoring Cursor slugs. For session pickup inspect task_list and list_agents, resume_agent only at user request. If delegation is disabled, do the work locally.' : 'You are a worker. Read skills/poteto-mode/worker.md under the bundle for Poteto tasks. Apply the brief and role supplied by the parent. Work directly without nested delegation. Send results and blockers to the parent using send_message.'}`,
+${workerSessions === undefined ? 'Use task_create and task_update for playbook steps. Pass task_id, role and prompt to spawn_agent with absolute brief paths. Swarm and Arena use independent worker worktrees from committed refs. Compare worktree_diff outputs before accepting one. Interrogate and cross-judges use readonly reviewers. For diverse panels select distinct configured provider/model IDs when available. Report missing diversity. Use lmtp role settings and supported effort levels, ignoring Cursor slugs. For session pickup inspect task_list and list_agents, resume_agent only at user request. If delegation is disabled, do the work locally.' : 'You are a worker. Read skills/poteto-mode/worker.md under the bundle for Poteto tasks. Apply the brief and role supplied by the parent. Work directly without nested delegation. Send results and questions to the parent using send_message. The parent handles user interaction.'}`,
     }
   })
   pi.on('tool_call', (event, ctx) => {
@@ -47,46 +48,5 @@ ${workerSessions === undefined ? 'Use task_create and task_update for playbook s
     if (!usingPstack(ctx)) pi.appendEntry('lmtp-pstack', true)
     return `<skill name="${name}" location="${file}">\n${body}\n</skill>\n${args}`
   }
-  // Print mode exits when a command returns. Expand in the original run there.
-  pi.on('input', async (event, ctx) => {
-    const match = /^\/(?:skill:)?([a-z0-9-]+)(?:\s+|$)/.exec(event.text)
-    if (!match) return
-    const path = commands.get(match[1])
-    if (!path) {
-      if (
-        match[0].startsWith('/skill:') &&
-        existsSync(join(state, 'skills', match[1], 'SKILL.md')) &&
-        !usingPstack(ctx)
-      )
-        pi.appendEntry('lmtp-pstack', true)
-      return
-    }
-    try {
-      return {
-        action: 'transform',
-        text: await expand(match[1], path, event.text.slice(match[0].length), ctx),
-      }
-    } catch (e) {
-      ctx.ui.notify(String(e), 'error')
-      if (!ctx.hasUI) console.error(String(e))
-      return { action: 'handled' }
-    }
-  })
-  if (
-    !process.stdin.isTTY ||
-    !process.stdout.isTTY ||
-    process.argv.some((a) => ['-p', '--print', '--mode'].includes(a))
-  )
-    return
-  for (const [name, path] of commands) {
-    pi.registerCommand(name, {
-      description: 'pstack · ' + name.replaceAll('-', ' '),
-      async handler(args, ctx) {
-        pi.sendUserMessage(await expand(name, path, args, ctx), {
-          deliverAs: 'followUp',
-          expandPromptTemplates: false,
-        })
-      },
-    })
-  }
+  skillCommands(pi, 'pstack', commands, expand)
 }

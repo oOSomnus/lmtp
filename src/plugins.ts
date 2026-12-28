@@ -1,3 +1,4 @@
+import { teamKit } from '../extensions/team-kit.js'
 import { loop } from '../extensions/loop.js'
 import { questions } from '../extensions/questions.js'
 import type { Activity } from './session-data.js'
@@ -42,6 +43,7 @@ export async function plugins(cfg: Config, showStartup = true): Promise<InlineEx
   )
   add('Subagents', (pi) => subagents(pi, cfg))
   add('Gortex', gortex)
+  if (cfg.teamKit) add('TeamKit', teamKit)
   if (cfg.pstack) add('pstack', pstack)
   try {
     const bili = await compression(cfg)

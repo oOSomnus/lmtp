@@ -722,7 +722,7 @@ test('named built-ins show once on interactive startup and respect quiet mode', 
     assert.deepEqual(
       messages,
       show
-        ? ['[Extensions]\n WebSearch, AskUser, Loop, Settings, Memory, Subagents, Gortex, pstack, Context']
+        ? ['[Extensions]\n WebSearch, AskUser, Loop, Settings, Memory, Subagents, Gortex, TeamKit, pstack, Context']
         : [],
     )
   }
