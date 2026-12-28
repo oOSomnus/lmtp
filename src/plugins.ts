@@ -1,3 +1,4 @@
+import { pstack } from '../extensions/pstack.js'
 import { settingsExtension } from '../extensions/settings.js'
 import type { ExtensionFactory, InlineExtension } from '@earendil-works/pi-coding-agent'
 import type { Config } from './home.js'
@@ -35,6 +36,7 @@ export async function plugins(cfg: Config, showStartup = true): Promise<InlineEx
   )
   add('Subagents', (pi) => subagents(pi, cfg))
   add('Gortex', gortex)
+  if (cfg.pstack) add('pstack', pstack)
   try {
     const bili = await compression(cfg)
     if (bili) add('BillionContext', bili)

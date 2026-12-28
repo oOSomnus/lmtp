@@ -241,6 +241,12 @@ export function settingsExtension(
         }
         break
       }
+      case 'pstack': {
+        if (await choose('Enabled · ' + on(cfg.pstack)) < 0) return false
+        save(cfg, { pstack: !cfg.pstack })
+        ui.notify('Restart lmtp to apply the pstack setting')
+        break
+      }
       case 'Gortex': {
         const n = await choose('Enabled · ' + on(cfg.gortex), 'Service and index status', 'Refresh index')
         if (n < 0) return false

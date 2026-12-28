@@ -37,6 +37,15 @@ The agent uses `spawn_agent`, `send_message`, `list_agents`, `wait_agent` and `c
 
 **Gortex** requires a Git worktree and tar. On first use, lmtp downloads and checks a [Gortex](https://github.com/zzet/gortex) binary for Linux or macOS on amd64 or arm64. Check **Service and index status** or choose **Refresh index** if results are stale. The daemon can outlive a session.
 
+## pstack
+
+[pstack 0.15.51](https://github.com/cursor/plugins/tree/3f7f415a493a0d5d42c8a178469f0146e8e7f6a1/pstack) is enabled by default. Toggle **pstack → Enabled** in `/settings` and restart lmtp. Disabling it keeps the files and stops loading the commands and generated skills. Existing chat history stays intact.
+
+- Run `/poteto-mode <task>` to use the playbooks. You can also call individual skills such as `/architect`, `/swarm`, `/create-verification-skill` and `/setup-benny`. Print mode accepts `lmtp -p '/poteto-mode explain this repository'`.
+- On first use lmtp downloads a pinned GitHub archive, verifies SHA-256 and extracts pstack with tar under `$LMTP_HOME/pstack/`. The package includes the skills, agent briefs, scripts, references, Benny templates and MIT license.
+- lmtp routes delegation through **Subagents**. All roles use its model, effort and concurrency settings. Cursor cloud services and scheduling are unavailable. Run Benny workflows manually with the required integrations.
+- Generated skills, evidence and configuration belong under `$LMTP_PSTACK`, which lmtp sets to `$LMTP_HOME/pstack/workspaces/<id>`. Git worktrees of one repository share this directory. Outside Git, each working directory gets its own. Save skills at `skills/<name>/SKILL.md`, then use `/reload` and `/skill:<name>`. The adapter guards common plugin paths in write and edit calls. Shell commands still have normal filesystem access.
+
 ## Context Compression
 
 Run `/context status` to see the active mode. Use `/context billion` for [billion-context](https://github.com/ranxianglei/billion-context) or `/context pi` for the default. Restart lmtp to apply changes.

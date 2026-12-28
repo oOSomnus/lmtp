@@ -1,3 +1,4 @@
+import { pstack, usingPstack } from './pstack.js'
 import {
   createAgentSession,
   DefaultResourceLoader,
@@ -98,6 +99,8 @@ export function subagents(pi: ExtensionAPI, cfg: Config) {
             })
           },
         ]
+        if (cfg.pstack && usingPstack(ctx))
+          extensions.push((child) => pstack(child, ctx.sessionManager.getSessionDir()))
         if (cfg.gortex) extensions.push(gortex)
         const loader = new DefaultResourceLoader({
           cwd,

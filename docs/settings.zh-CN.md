@@ -37,6 +37,15 @@
 
 **Gortex** 需要 Git 工作树和 tar。首次使用时，lmtp 会下载并校验适用于 Linux 或 macOS 的 amd64 或 arm64 版 [Gortex](https://github.com/zzet/gortex)。结果过时时，可查看 **Service and index status** 或选择 **Refresh index**。会话结束后守护进程可能继续运行。
 
+## pstack
+
+[pstack 0.15.51](https://github.com/cursor/plugins/tree/3f7f415a493a0d5d42c8a178469f0146e8e7f6a1/pstack) 默认开启。在 `/settings` 中切换 **pstack → Enabled**，重启 lmtp 后生效。关闭后保留文件，不再加载插件命令和生成的技能。已有聊天记录不变。
+
+- 用 `/poteto-mode <任务>` 启用工作流程，也可单独调用 `/architect`、`/swarm`、`/create-verification-skill`、`/setup-benny` 等技能。打印模式示例为 `lmtp -p '/poteto-mode 解释这个仓库'`。
+- 首次调用时，lmtp 从 GitHub 下载固定版本的归档，校验 SHA-256 后使用 tar 将 pstack 解压到 `$LMTP_HOME/pstack/`。其中包含技能、代理指引、脚本、参考资料、Benny 模板和 MIT 许可证。
+- 委派任务沿用 **Subagents** 的模型、推理等级和并发配置。lmtp 不提供 Cursor 云服务和自动调度。Benny 流程需要手动运行，并依赖相应的外部集成。
+- 生成的技能、验证记录和配置统一放在 `$LMTP_PSTACK`。lmtp 将其设为 `$LMTP_HOME/pstack/workspaces/<id>`。同一仓库的工作树共享此目录，非 Git 项目按工作目录隔离。将技能保存到其中的 `skills/<名称>/SKILL.md`，执行 `/reload` 后可用 `/skill:<名称>` 调用。适配层会拦截 write 和 edit 工具向项目内常见插件路径写入的请求，Shell 命令仍拥有当前用户的文件权限。
+
 ## 上下文压缩
 
 使用 `/context status` 查看当前模式，使用 `/context billion` 启用 [billion-context](https://github.com/ranxianglei/billion-context)，或用 `/context pi` 恢复默认模式。重启 lmtp 后生效。

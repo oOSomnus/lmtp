@@ -31,6 +31,7 @@ ln -s "$PWD/dist/src/cli.js" "$HOME/.local/bin/lmtp"
 
 - **Web search** uses built-in SearXNG on first search. Queries can reach external search engines. **Gortex** downloads a code indexer on first use. See [requirements and settings](docs/settings.md) to configure or disable either tool.
 - **Subagents** share your working directory. Commands and extensions have your user's filesystem permissions. Start lmtp in a project you trust.
+- **[pstack](docs/settings.md#pstack)** is enabled by default. Try `/poteto-mode <task>` or `/poteto-help`. The first command downloads the plugin.
 - **Memory** is off. To try it, follow the [branch memory guide](docs/memory.md) in a Git repository on a named branch.
 
 ## Documentation

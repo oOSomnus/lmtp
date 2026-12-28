@@ -60,6 +60,7 @@ export function isolate() {
 export const defaults = {
   search: { enabled: true, model: '', effort: 'default', engine: 'searxng', apiKey: '', searxngUrl: '' },
   gortex: true,
+  pstack: true,
   compaction: 'pi',
   compressionPercent: 30,
   subagents: { enabled: true, model: '', effort: 'inherit', max: 4 },

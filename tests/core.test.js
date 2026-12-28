@@ -304,8 +304,46 @@ test('search uses model first and falls back on failure, missing citations or un
   assert.equal(mock.mock.callCount(), 3)
   await assert.rejects(page(new URL('http://127.0.0.1'), new AbortController().signal), /public/)
 })
-for (const prompt of ['delegate', 'parallel', 'lookup'])
-  test('offline pi CLI ' + prompt, () => {
+test('pstack uses global repository storage, verifies downloads and can be disabled', async (t) => {
+  const { commands, workspace, install, bundle } = await import('../dist/src/pstack.js')
+  const { plugins } = await import('../dist/src/plugins.js')
+  assert.equal(commands.size, 65)
+  assert.equal(commands.get('poteto-mode'), 'skills/poteto-mode/SKILL.md')
+  assert.equal(commands.get('setup-benny'), 'automations/benny/skills/setup-benny/SKILL.md')
+  assert.equal(commands.get('comment-sicko'), 'agents/comment-sicko.md')
+  assert.ok(workspace(cwd).startsWith(join(process.env.LMTP_HOME, 'pstack', 'workspaces')))
+  assert.notEqual(workspace(cwd), workspace(tmp))
+  assert.ok(!(await plugins({ ...defaults, pstack: false })).some((e) => e.name === 'pstack'))
+  t.mock.method(globalThis, 'fetch', async () => new Response('bad archive'))
+  await assert.rejects(install(), /checksum mismatch/)
+  assert.equal(existsSync(bundle), false)
+})
+
+test('pstack guards generated skill paths for both parent and worker', async () => {
+  const { pstack } = await import('../dist/extensions/pstack.js')
+  const { workspace } = await import('../dist/src/pstack.js')
+  const state = workspace(cwd)
+  const ctx = { cwd, sessionManager: { getBranch: () => [{ type: 'custom', customType: 'lmtp-pstack' }] } }
+  const old = process.env.LMTP_PSTACK
+  process.env.LMTP_PSTACK = state
+  try {
+    for (const sessions of [undefined, 'worker']) {
+      const hooks = {}
+      pstack({ on: (k, v) => (hooks[k] = v), registerCommand() {} }, sessions)
+      const write = (path) => hooks.tool_call({ toolName: 'write', input: { path } }, ctx)
+      assert.equal(write('.cursor/skills/verify/SKILL.md').block, true)
+      assert.equal(write('skills/verify/SKILL.md').block, true)
+      assert.equal(write(join(state, 'skills/verify/SKILL.md')), undefined)
+      assert.equal(write('src/main.ts'), undefined)
+    }
+  } finally {
+    if (old === undefined) delete process.env.LMTP_PSTACK
+    else process.env.LMTP_PSTACK = old
+  }
+})
+
+for (const prompt of ['delegate', 'parallel', 'lookup', 'pstack'])
+  test('offline pi CLI ' + prompt, async () => {
     const home = join(tmp, prompt)
     mkdirSync(join(home, 'agent'), { recursive: true })
     writeFileSync(join(home, 'agent/models.json'), readFileSync('tests/models.json'))
@@ -314,6 +352,25 @@ for (const prompt of ['delegate', 'parallel', 'lookup'])
     mkdirSync(join(cwd, '.pi'), { recursive: true })
     writeFileSync(join(cwd, '.pi/settings.json'), '{"defaultModel":"foreign"}')
     writeFileSync(join(home, 'config.json'), JSON.stringify({ search: { model: 'mock/test' } }))
+    if (prompt === 'pstack') {
+      const { bundle, workspace } = await import('../dist/src/pstack.js')
+      const cached = join(home, 'pstack', bundle.split('/').at(-1), 'skills', 'poteto-mode')
+      mkdirSync(cached, { recursive: true })
+      writeFileSync(join(cached, 'SKILL.md'), '---\nname: poteto-mode\n---\nmode fixture')
+      const generated = join(
+        home,
+        'pstack',
+        'workspaces',
+        workspace(cwd).split('/').at(-1),
+        'skills',
+        'verify-demo',
+      )
+      mkdirSync(generated, { recursive: true })
+      writeFileSync(
+        join(generated, 'SKILL.md'),
+        '---\nname: verify-demo\ndescription: global verification fixture\n---\nverify',
+      )
+    }
     if (prompt === 'lookup') {
       const branch = repo(cwd)
       const project = join(home, 'repositories', branch.db.split('/').at(-2))
@@ -329,7 +386,7 @@ for (const prompt of ['delegate', 'parallel', 'lookup'])
         '--model',
         'mock/test',
         '-p',
-        prompt,
+        prompt === 'pstack' ? '/poteto-mode delegate this' : prompt,
       ],
       {
         cwd,
@@ -358,7 +415,15 @@ for (const prompt of ['delegate', 'parallel', 'lookup'])
     if (prompt === 'lookup') {
       const tool = requests.at(-1).messages.find((m) => m.role === 'tool')
       assert.match(tool.content, /source https:\/\/example.com/)
+    } else if (prompt === 'pstack') {
+      assert.match(raw, /mode fixture/)
+      assert.match(raw, /delegate this/)
+      assert.match(raw, /global verification fixture/)
+      const child = requests.find((r) => r.names.includes('send_message') && !r.names.includes('spawn_agent'))
+      assert.match(JSON.stringify(child.messages), /lmtp adapter for pstack/)
+      assert.ok(!existsSync(join(cwd, '.cursor')))
     } else if (prompt === 'delegate') {
+      assert.doesNotMatch(raw, /lmtp adapter for pstack/)
       assert.match(raw, /agent-1: child done/)
       assert.match(raw, /progress/)
       assert.ok(requests.some((r) => r.names.includes('send_message') && !r.names.includes('spawn_agent')))
@@ -462,6 +527,9 @@ test('settings toggles persist under lmtp, keep tool scopes and apply immediatel
     'Gortex',
     'Enabled',
     null,
+    'pstack',
+    'Enabled',
+    null,
     'Context Compression',
     'Bili',
     null,
@@ -476,7 +544,7 @@ test('settings toggles persist under lmtp, keep tool scopes and apply immediatel
         const next = choices.shift()
         if (next) return rows.find((x) => x.startsWith(next))
       },
-      notify: (msg) => assert.fail(msg),
+      notify: (msg) => assert.match(msg, /Restart lmtp to apply the pstack setting/),
     },
   }
   events.session_start({}, ctx)
@@ -485,6 +553,7 @@ test('settings toggles persist under lmtp, keep tool scopes and apply immediatel
   assert.deepEqual(active, ['bash', 'memory_save'])
   const saved = configuration()
   assert.equal(saved.search.enabled, false)
+  assert.equal(saved.pstack, false)
   assert.equal(saved.gortex, false)
   assert.equal(saved.subagents.enabled, false)
   assert.equal(saved.compaction, 'billion')
@@ -652,7 +721,7 @@ test('named built-ins show once on interactive startup and respect quiet mode', 
     await announce({ reason: 'startup' }, ctx)
     assert.deepEqual(
       messages,
-      show ? ['[Extensions]\n WebSearch, Settings, Memory, Subagents, Gortex, Context'] : [],
+      show ? ['[Extensions]\n WebSearch, Settings, Memory, Subagents, Gortex, pstack, Context'] : [],
     )
   }
 })
