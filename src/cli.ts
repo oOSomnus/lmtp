@@ -80,6 +80,7 @@ if (cfg.pstack || cfg.skillCreator || cfg.teamKit) {
   const { bundle, workspace } = await import('./pstack.js')
   const state = workspace(process.cwd())
   process.env.LMTP_WORKSPACE = state
+  if (cfg.teamKit) process.env.LMTP_TEAM_KIT = (await import('../extensions/team-kit.js')).kit
   if (cfg.pstack) {
     process.env.LMTP_PSTACK_BUNDLE = bundle
     process.env.LMTP_PSTACK = state

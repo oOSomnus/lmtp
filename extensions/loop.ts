@@ -88,7 +88,8 @@ export function loop(pi: ExtensionAPI, activity: Activity) {
     return j
   }
   function tick() {
-    if (!ctx || activity.loop || !ctx.isIdle() || ctx.hasPendingMessages()) return
+    if (!ctx || activity.loop || !ctx.isIdle() || ctx.hasPendingMessages() || ctx.ui.getEditorText?.().trim())
+      return
     const j = store
       .all()
       .filter((j) => j.status === 'active' && j.due <= Date.now() && !activity.waiting.has(j.id))

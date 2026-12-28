@@ -1,3 +1,5 @@
+import { Type } from 'typebox'
+import { result } from '../src/common.js'
 import { join } from 'node:path'
 import { copyFileSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent'
@@ -5,7 +7,7 @@ import { dir, root } from '../src/home.js'
 import { installResource, revision } from '../src/resources.js'
 import { skillCommands } from '../src/skill-commands.js'
 
-export const kit = join(root, 'plugins', 'team-kit', revision + '-lmtp1')
+export const kit = join(root, 'plugins', 'team-kit', revision + '-lmtp2')
 export const kitCommands = new Map(
   ['control-cli', 'control-ui', 'deslop'].map((n) => [n, 'skills/' + n + '/SKILL.md']),
 )
@@ -28,19 +30,32 @@ export async function installKit() {
           name === 'control-ui'
             ? ' For a screenshot and accessibility tree use node "$LMTP_TEAM_KIT/control-ui.mjs" http://127.0.0.1:PORT /absolute/path/to/chromium. Use a fresh profile for all browser tests.'
             : ''
-        const text = readFileSync(file, 'utf8').replaceAll('/tmp', '$LMTP_WORKSPACE/artifacts/' + kind)
+        const text = readFileSync(file, 'utf8')
+          .replace(/"\/tmp\/([^"]+\.png)"/g, 'process.env.LMTP_WORKSPACE + "/artifacts/ui/$1"')
+          .replaceAll('`/tmp`', '`$LMTP_WORKSPACE/artifacts/' + kind + '`')
         writeFileSync(file, text + guidance + browser + '\n')
       }
     },
   )
 }
 export function teamKit(pi: ExtensionAPI) {
-  process.env.LMTP_TEAM_KIT = kit
   async function prepare() {
     await installKit()
     for (const k of ['cli', 'ui'])
       mkdirSync(join(process.env.LMTP_WORKSPACE!, 'artifacts', k), { recursive: true })
   }
+  pi.registerTool({
+    name: 'team_kit',
+    label: 'TeamKit',
+    description: 'Read local verification or cleanup guidance. Choose control-cli, control-ui or deslop.',
+    parameters: Type.Object({ name: Type.String() }),
+    async execute(_, p) {
+      const path = kitCommands.get(p.name)
+      if (!path) throw Error('Unknown TeamKit skill')
+      await prepare()
+      return result(readFileSync(join(kit, path), 'utf8') + '\nWorkspace: ' + process.env.LMTP_WORKSPACE)
+    },
+  })
   skillCommands(pi, 'TeamKit', kitCommands, async (name, path, args) => {
     await prepare()
     const file = join(kit, path)
