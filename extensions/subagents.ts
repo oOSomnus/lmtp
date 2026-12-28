@@ -1,3 +1,9 @@
+import { existsSync } from 'node:fs'
+import { getSupportedThinkingLevels } from '@earendil-works/pi-ai/compat'
+import { roles, modes } from '../src/roles.js'
+import { createTree, treeCwd, removeTree, treeChanges } from '../src/worktrees.js'
+import { taskTools } from './tasks.js'
+import type { Assignment } from '../src/tasks.js'
 import { pstack, usingPstack } from './pstack.js'
 import {
   createAgentSession,
@@ -5,6 +11,7 @@ import {
   SessionManager,
   type AgentSession,
   type ExtensionAPI,
+  type ExtensionContext,
   type ExtensionFactory,
 } from '@earendil-works/pi-coding-agent'
 import { Type } from 'typebox'
@@ -15,125 +22,320 @@ import { search } from './search.js'
 import { memory } from './memory.js'
 import { gortex } from './gortex.js'
 
-type Worker = { id: string; session?: AgentSession; status: string; output: string }
+type Worker = Assignment & { session?: AgentSession; ctx: ExtensionContext }
 export function subagents(pi: ExtensionAPI, cfg: Config) {
   const workers = new Map<string, Worker>()
   const inbox: { id: string; message: string }[] = []
-  let seq = 0
+  const tasks = taskTools(pi, cfg)
+  function persist(w: Worker, claim = false) {
+    const { session, ctx, ...a } = w
+    tasks.db(ctx).record({ ...a, file: session?.sessionManager.getSessionFile() ?? a.file }, claim)
+    tasks.refresh(ctx)
+  }
   const get = (id: string) => {
     const w = workers.get(id)
     if (!w?.session) throw Error('Unknown agent ' + id)
     return w
   }
   function notify(w: Worker, message: string) {
-    if (!workers.has(w.id)) return
+    if (workers.get(w.id) !== w) return
     inbox.push({ id: w.id, message })
     pi.sendMessage(
       { customType: 'lmtp-agent', content: w.id + ': ' + message, display: true },
       { deliverAs: 'followUp', triggerTurn: true },
     )
   }
-  async function run(w: Worker, text: string) {
+  function launch(w: Worker, text: string) {
+    const prev = w.status
     w.status = 'running'
+    try {
+      persist(w)
+    } catch (e) {
+      w.status = prev
+      throw e
+    }
+    void run(w, text).catch((e) => notify(w, String(e)))
+  }
+  async function run(w: Worker, text: string) {
     try {
       await w.session!.prompt(text, { expandPromptTemplates: false })
       const last = w.session!.messages.at(-1)
-      if (last?.role === 'assistant' && last.stopReason === 'error') throw Error(last.errorMessage)
+      if (last?.role === 'assistant' && ['error', 'aborted'].includes(last.stopReason))
+        throw Error(last.errorMessage || last.stopReason)
       w.output = w.session!.getLastAssistantText() || 'Finished'
       w.status = 'done'
     } catch (e) {
       w.status = 'failed'
       w.output = String(e)
     }
-    notify(w, w.output.slice(-12000))
+    if (workers.get(w.id) !== w) return
+    w.output = w.output.slice(-12000)
+    persist(w)
+    notify(w, w.output)
   }
   async function close(w: Worker) {
     workers.delete(w.id)
+    for (let i = inbox.length - 1; i >= 0; i--) if (inbox[i].id === w.id) inbox.splice(i, 1)
+    if (w.status === 'running' || w.status === 'starting') w.status = 'interrupted'
+    w.pid = undefined
+    persist(w)
     if (!w.session) return
+    const completed = w.status === 'done'
     await w.session.abort()
     await w.session.extensionRunner.emit({ type: 'session_shutdown', reason: 'quit' })
     w.session.dispose()
+    if (completed && w.tree && cfg.subagents.autoCleanup) {
+      try {
+        if (removeTree(w.tree)) {
+          delete w.tree
+          persist(w)
+        }
+      } catch {
+        w.ctx.ui.notify('Retained worktree ' + w.tree?.path)
+      }
+    }
   }
   pi.on('session_shutdown', async () => {
     await Promise.all([...workers.values()].map(close))
     inbox.length = 0
+    tasks.dispose()
   })
   pi.on('before_agent_start', (e) => ({
     systemPrompt:
       e.systemPrompt.replace('running inside pi,', 'running inside lmtp,') +
-      '\nRun independent commands concurrently in a single tool-call batch. Subagents share the worktree. Assign disjoint edits. Await requested work before reporting completion.',
+      '\nRun independent commands concurrently in a single tool-call batch. Shared agents need disjoint edits. Use task_create for multi-step work, task_id when delegating, and review results before completion. Resume interrupted agents only on user request. Await requested work before reporting completion.',
   }))
+  const spawnParams = Type.Object({
+    prompt: Type.String({ minLength: 1 }),
+    role: Type.Optional(Type.String()),
+    model: Type.Optional(Type.String()),
+    effort: Type.Optional(Type.String()),
+    isolation: Type.Optional(Type.String()),
+    task_id: Type.Optional(Type.String()),
+    base_ref: Type.Optional(Type.String()),
+  })
+  type Spawn = Type.Static<typeof spawnParams>
+  async function start(ctx: ExtensionContext, p: Spawn, signal?: AbortSignal, prior?: Assignment) {
+    if (!cfg.subagents.enabled) throw Error('Subagents disabled')
+    const role = p.role ?? 'general',
+      profile = roles(cfg).get(role)
+    if (!profile) throw Error('Unknown role ' + role)
+    const isolation = p.isolation ?? profile.isolation ?? cfg.subagents.isolation
+    if (!modes.includes(isolation) || (profile.isolation === 'readonly' && isolation !== 'readonly'))
+      throw Error('Invalid isolation for ' + role)
+    if (p.base_ref && isolation !== 'worktree') throw Error('base_ref requires worktree')
+    const readonly = isolation === 'readonly'
+    const m = model(ctx, p.model ?? profile.model ?? cfg.subagents.model)
+    const auth = await ctx.modelRegistry.getApiKeyAndHeaders(m)
+    if (!auth.ok) throw Error(auth.error)
+    const requested = p.effort ?? profile.effort ?? cfg.subagents.effort
+    const allowed = getSupportedThinkingLevels(m)
+    const effort = requested === 'inherit' ? pi.getThinkingLevel() : requested
+    const level = allowed.find((x) => x === effort) ?? (requested === 'inherit' ? allowed[0] : undefined)
+    if (!level) throw Error('Unsupported effort ' + effort)
+    signal?.throwIfAborted()
+    if (workers.size >= cfg.subagents.max) throw Error('Agent limit reached. Close unused agents.')
+    const db = tasks.db(ctx)
+    const id = prior?.id ?? 'agent-' + (db.agents().length + 1)
+    if (workers.has(id)) throw Error('Agent already active')
+    if (prior && (!prior.file || !existsSync(prior.file))) throw Error('Missing agent transcript')
+    if (prior?.isolation === 'worktree' && !prior.tree) throw Error('Worktree already removed')
+    const w: Worker = {
+      ...prior,
+      ctx,
+      id,
+      role,
+      isolation,
+      model: m.provider + '/' + m.id,
+      effort: level,
+      prompt: prior?.prompt ?? p.prompt,
+      task_id: p.task_id,
+      cwd: ctx.cwd,
+      status: 'starting',
+      output: '',
+      pid: process.pid,
+    }
+    persist(w, true)
+    workers.set(id, w)
+    try {
+      if (isolation === 'worktree') {
+        if (!prior) w.tree = createTree(ctx.cwd, p.base_ref)
+        if (!w.tree) throw Error('Worktree already removed')
+        w.cwd = treeCwd(w.tree, ctx.cwd)
+        persist(w)
+      }
+      const cwd = w.cwd,
+        agentDir = dir('agent')
+      const warning = w.tree?.excluded ? ' Local uncommitted changes were excluded.' : ''
+      const extensions: ExtensionFactory[] = [
+        (child) => {
+          child.on('before_agent_start', (e) => ({
+            systemPrompt:
+              e.systemPrompt +
+              '\nRole ' +
+              role +
+              '. ' +
+              (profile.prompt ?? '') +
+              ' Isolation: ' +
+              isolation +
+              '.' +
+              warning,
+          }))
+          if (!readonly) {
+            if (cfg.search.enabled) search(child, cfg.search)
+            memory(child, cfg, true)
+            if (cfg.gortex) gortex(child)
+          }
+          child.registerTool({
+            name: 'send_message',
+            label: 'Message master',
+            description: 'Report progress or a blocker to the parent.',
+            parameters: Type.Object({ message: Type.String() }),
+            async execute(_, p) {
+              if (w.task_id) {
+                db.update({ id: w.task_id, progress: p.message })
+                tasks.refresh(ctx)
+              }
+              notify(w, p.message)
+              return result('Sent')
+            },
+          })
+        },
+      ]
+      if (cfg.pstack && usingPstack(ctx))
+        extensions.push((child) => pstack(child, ctx.sessionManager.getSessionDir()))
+      const loader = new DefaultResourceLoader({
+        cwd,
+        agentDir,
+        noExtensions: true,
+        noSkills: true,
+        noContextFiles: true,
+        disabledBuiltinExtensions: readonly ? ['mcp'] : [],
+        extensionFactories: extensions,
+      })
+      await loader.reload()
+      const folder = dir('subagents', ctx.sessionManager.getSessionId().replace(/[^a-z0-9-]/gi, '_'))
+      const { session } = await createAgentSession({
+        cwd,
+        agentDir,
+        model: m,
+        thinkingLevel: level,
+        resourceLoader: loader,
+        ...(readonly
+          ? { tools: ['read', 'grep', 'find', 'ls', 'send_message'], excludeTools: ['mcp__*', 'codemode'] }
+          : {}),
+        sessionManager: prior?.file
+          ? SessionManager.open(prior.file, folder, cwd)
+          : SessionManager.create(cwd, folder),
+      })
+      w.session = session
+      await session.bindExtensions({})
+      signal?.throwIfAborted()
+      if (workers.get(id) !== w) {
+        session.dispose()
+        throw Error('Parent closed')
+      }
+      launch(w, p.prompt)
+      return result(
+        id + warning + (level !== effort ? ' Inherited effort unavailable. Using ' + level + '.' : ''),
+      )
+    } catch (e) {
+      if (workers.get(id) === w) {
+        w.status = 'failed'
+        w.output = String(e)
+        await close(w)
+      }
+      throw e
+    }
+  }
+  pi.registerTool({
+    name: 'list_roles',
+    label: 'Agent roles',
+    description: 'List effective role defaults and available model IDs for delegation.',
+    parameters: Type.Object({}),
+    async execute(_, p, s, u, ctx) {
+      return result(
+        JSON.stringify({
+          roles: [...roles(cfg)].map(([role, r]) => ({
+            role,
+            model: r.model || cfg.subagents.model || 'inherit',
+            effort: r.effort || cfg.subagents.effort,
+            isolation: r.isolation || cfg.subagents.isolation,
+          })),
+          models: ctx.modelRegistry.getAvailable().map((m) => m.provider + '/' + m.id),
+        }),
+      )
+    },
+  })
   pi.registerTool({
     name: 'spawn_agent',
     label: 'Spawn agent',
     description:
-      'Start an independent agent with a prompt. Returns an id. No roles. Shared working directory.',
-    promptSnippet: 'Delegate a prompt to a parallel agent in the same workspace.',
-    parameters: Type.Object({ prompt: Type.String({ minLength: 1 }) }),
-    async execute(_, p, signal, _u, ctx) {
-      if (!cfg.subagents.enabled) throw Error('Subagents disabled')
-      if (workers.size >= cfg.subagents.max) throw Error('Agent limit reached. Close unused agents.')
-      const id = 'agent-' + ++seq
-      const w: Worker = { id, status: 'starting', output: '' }
-      workers.set(id, w)
-      try {
-        const { cwd } = ctx,
-          agentDir = dir('agent')
-        const extensions: ExtensionFactory[] = [
-          (child) => {
-            if (cfg.search.enabled) search(child, cfg.search)
-          },
-          (child) => {
-            memory(child, cfg, true)
-          },
-          (child) => {
-            child.registerTool({
-              name: 'send_message',
-              label: 'Message master',
-              description: 'Send a progress update or question to your parent agent.',
-              parameters: Type.Object({ message: Type.String() }),
-              async execute(_, p) {
-                notify(w, p.message)
-                return result('Sent')
-              },
-            })
-          },
-        ]
-        if (cfg.pstack && usingPstack(ctx))
-          extensions.push((child) => pstack(child, ctx.sessionManager.getSessionDir()))
-        if (cfg.gortex) extensions.push(gortex)
-        const loader = new DefaultResourceLoader({
-          cwd,
-          agentDir,
-          noExtensions: true,
-          noSkills: true,
-          noContextFiles: true,
-          extensionFactories: extensions,
-        })
-        await loader.reload()
-        const effort = cfg.subagents.effort
-        const { session } = await createAgentSession({
-          cwd,
-          agentDir,
-          model: model(ctx, cfg.subagents.model),
-          thinkingLevel:
-            effort === 'inherit' ? pi.getThinkingLevel() : (effort as ReturnType<typeof pi.getThinkingLevel>),
-          resourceLoader: loader,
-          sessionManager: SessionManager.create(
-            cwd,
-            dir('subagents', ctx.sessionManager.getSessionId().replace(/[^a-z0-9-]/gi, '_')),
-          ),
-        })
-        w.session = session
-        await session.bindExtensions({})
-        signal?.throwIfAborted()
-        if (!workers.has(id)) throw Error('Parent closed')
-        void run(w, p.prompt)
-        return result(id)
-      } catch (e) {
-        await close(w)
-        throw e
-      }
+      'Delegate to general, worker, architect, reviewer, researcher, verifier or custom role. Optional provider/model, effort, task_id. Isolation shared, readonly (no shell), or worktree (committed HEAD or base_ref only).',
+    promptSnippet: 'Delegate independent work to agents.',
+    parameters: spawnParams,
+    async execute(_, p, s, u, ctx) {
+      return start(ctx, p, s)
+    },
+  })
+  pi.registerTool({
+    name: 'resume_agent',
+    label: 'Resume agent',
+    description: 'Manually resume a saved agent session with a new instruction.',
+    parameters: Type.Object({ id: Type.String(), message: Type.String({ minLength: 1 }) }),
+    async execute(_, p, s, u, ctx) {
+      const prior = tasks
+        .db(ctx)
+        .agents()
+        .find((a) => a.id === p.id)
+      if (!prior || prior.pid) throw Error('Unknown or active agent')
+      return start(ctx, { ...prior, prompt: p.message }, s, prior)
+    },
+  })
+  function managed(ctx: ExtensionContext, id: string) {
+    const a = tasks
+      .db(ctx)
+      .agents()
+      .find((x) => x.id === id)
+    if (!a?.tree) throw Error('Unknown worktree')
+    if (['starting', 'running'].includes(a.status)) throw Error('Wait for agent completion')
+    return a as Assignment & { tree: NonNullable<Assignment['tree']> }
+  }
+  pi.registerTool({
+    name: 'worktree_diff',
+    label: 'Agent diff',
+    description: 'Inspect committed and uncommitted changes by agent id.',
+    parameters: Type.Object({ id: Type.String() }),
+    async execute(_, p, s, u, ctx) {
+      return result(JSON.stringify(treeChanges(managed(ctx, p.id).tree)))
+    },
+  })
+  pi.registerCommand('worktrees', {
+    description: 'List managed trees or diff|apply|clean agent-id',
+    async handler(args, ctx) {
+      const [action, id] = args.trim().split(/\s+/)
+      if (!action)
+        return ctx.ui.notify(
+          tasks
+            .db(ctx)
+            .agents()
+            .filter((a) => a.tree)
+            .map((a) => a.id + ' ' + a.status + ' ' + a.tree?.path)
+            .join('\n') || 'No worktrees',
+        )
+      const a = managed(ctx, id)
+      if (action === 'clean') {
+        if (a.pid || !removeTree(a.tree)) throw Error('Close agent and preserve changes before cleanup')
+        tasks.db(ctx).record({ ...a, tree: undefined })
+        ctx.ui.notify('Removed ' + id)
+      } else if (action === 'apply' || action === 'diff') {
+        const changes = treeChanges(a.tree, action === 'apply')
+        ctx.ui.notify(
+          action === 'apply'
+            ? 'Applied ' + changes.bytes + ' patch bytes'
+            : changes.commits + '\n' + changes.diff,
+        )
+      } else throw Error('Use diff, apply or clean')
     },
   })
   pi.registerTool({
@@ -144,7 +346,7 @@ export function subagents(pi: ExtensionAPI, cfg: Config) {
     async execute(_, p) {
       const w = get(p.id)
       if (w.status === 'running') await w.session!.steer(p.message)
-      else void run(w, p.message)
+      else launch(w, p.message)
       return result('Sent')
     },
   })
@@ -153,8 +355,15 @@ export function subagents(pi: ExtensionAPI, cfg: Config) {
     label: 'Agents',
     description: 'List agents and status.',
     parameters: Type.Object({}),
-    async execute() {
-      return result(JSON.stringify([...workers.values()].map(({ id, status }) => ({ id, status }))))
+    async execute(_, p, s, u, ctx) {
+      return result(
+        JSON.stringify(
+          tasks
+            .db(ctx)
+            .agents()
+            .map(({ prompt, file, pid, ...a }) => ({ ...a, active: !!pid })),
+        ),
+      )
     },
   })
   pi.registerTool({
