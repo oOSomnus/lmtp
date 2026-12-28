@@ -1,3 +1,5 @@
+import { questions } from '../extensions/questions.js'
+import type { Activity } from './session-data.js'
 import { pstack } from '../extensions/pstack.js'
 import { settingsExtension } from '../extensions/settings.js'
 import type { ExtensionFactory, InlineExtension } from '@earendil-works/pi-coding-agent'
@@ -23,6 +25,8 @@ export async function plugins(cfg: Config, showStartup = true): Promise<InlineEx
   }
 
   add('WebSearch', (pi) => search(pi, cfg.search))
+  const activity: Activity = { waiting: new Set() }
+  if (cfg.askUser) add('AskUser', (pi) => questions(pi, activity))
   add(
     'Settings',
     (pi) => {

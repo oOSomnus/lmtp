@@ -87,6 +87,25 @@ globalThis.fetch = async (input, options) => {
       )
   }
   if (!child && panel && tools.length === 2) calls.push(call('wait_agent', { timeout: 5000 }))
+  if (latest === 'ask-probe') {
+    calls.length = 0
+    if (tools.length === 0)
+      calls.push(
+        call('ask_user', {
+          questions: [
+            {
+              question: '选择数据库',
+              type: 'single',
+              options: [{ label: 'SQLite', recommended: true }, { label: 'Postgres' }],
+            },
+            { question: 'Features', type: 'multiple', options: [{ label: 'A' }, { label: 'B' }] },
+            { question: 'Notes', type: 'text' },
+          ],
+        }),
+      )
+    if (tools.length === 1) calls.push(call('task_create', { title: 'independent work' }))
+    if (tools.length === 2) calls.push(call('wait_for_answer', { id: 'q-1' }))
+  }
   const delta = calls.length
     ? { role: 'assistant', tool_calls: calls }
     : {

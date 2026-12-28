@@ -28,7 +28,7 @@ export type Task = {
   progress?: string
   result?: string
 }
-export const statuses = ['pending', 'running', 'blocked', 'completed', 'failed', 'cancelled']
+export const statuses = ['pending', 'running', 'waiting_input', 'blocked', 'completed', 'failed', 'cancelled']
 export class Tasks {
   db: DatabaseSync
   constructor(cwd: string, session: string) {
@@ -153,7 +153,7 @@ export class Tasks {
         const t = this.get(a.task_id)
         if (active) {
           if (
-            ['completed', 'cancelled'].includes(t.status) ||
+            ['completed', 'cancelled', 'waiting_input'].includes(t.status) ||
             t.depends.some((d) => this.get(d).status !== 'completed')
           )
             throw Error('Task not runnable')

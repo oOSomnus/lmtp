@@ -721,7 +721,7 @@ test('named built-ins show once on interactive startup and respect quiet mode', 
     await announce({ reason: 'startup' }, ctx)
     assert.deepEqual(
       messages,
-      show ? ['[Extensions]\n WebSearch, Settings, Memory, Subagents, Gortex, pstack, Context'] : [],
+      show ? ['[Extensions]\n WebSearch, AskUser, Settings, Memory, Subagents, Gortex, pstack, Context'] : [],
     )
   }
 })
@@ -983,4 +983,76 @@ test('task progress survives prompt rebuilds and hides after approval', async ()
   await call('task_update', { id: 'task-1', status: 'completed' })
   assert.equal(widget, undefined)
   suite.dispose()
+})
+
+function pluginHarness(session) {
+  const events = {},
+    tools = {},
+    commands = {},
+    messages = []
+  let component
+  const ctx = {
+    cwd,
+    mode: 'tui',
+    hasUI: true,
+    isIdle: () => true,
+    hasPendingMessages: () => false,
+    sessionManager: { getSessionId: () => session },
+    ui: {
+      setStatus() {},
+      notify() {},
+      custom: (factory) =>
+        new Promise((resolve) => {
+          component = factory({ requestRender() {} }, null, null, resolve)
+        }),
+    },
+  }
+  const pi = {
+    on: (event, f) => (events[event] = f),
+    registerTool: (t) => (tools[t.name] = t),
+    registerCommand: (name, c) => (commands[name] = c),
+    sendMessage: (m) => messages.push(m),
+  }
+  const call = (tool, p) =>
+    tools[tool].execute('', p, undefined, undefined, ctx).then((r) => r.content[0].text)
+  const key = (...keys) => keys.forEach((k) => component.handleInput(k))
+  return { ctx, pi, events, call, key, messages, commands, render: () => component.render(22) }
+}
+
+test('AskUser keeps working, hides, restores and delivers once to a waiter or followup', async () => {
+  const { questions } = await import('../dist/extensions/questions.js')
+  const h = pluginHarness('ask')
+  questions(h.pi, { waiting: new Set() })
+  const { ctx, events, call, key } = h
+  ctx.mode = 'print'
+  assert.match(await call('ask_user', { questions: [{ question: 'text', type: 'text' }] }), /unavailable/)
+  ctx.mode = 'tui'
+  events.session_start({}, ctx)
+  const p = {
+    questions: [
+      { question: '选择数据库', type: 'multiple', options: [{ label: 'A' }, { label: 'B' }] },
+      { question: '备注', type: 'text' },
+    ],
+  }
+  const id = await call('ask_user', p)
+  assert.equal(await call('ask_user', p), id)
+  assert.match(h.render().join(' '), /选择/)
+  key('\x1b')
+  await Promise.resolve()
+  events.session_shutdown()
+  events.session_start({}, ctx)
+  await h.commands.questions.handler('', ctx)
+  const waiting = call('wait_for_answer', { id })
+  key(' ', '\x1b[B', ' ', '\r', 'y', '\r', '\r')
+  assert.deepEqual(JSON.parse(await waiting).answers, [
+    { selected: ['A', 'B'] },
+    { selected: [], custom: 'y' },
+  ])
+  assert.equal(h.messages.length, 0)
+  await call('ask_user', { questions: [{ question: 'confirm?', type: 'confirm' }] })
+  key('\x1b[B', '\r', '\r')
+  await Promise.resolve()
+  assert.deepEqual(JSON.parse(h.messages[0].content).answers, [{ selected: ['No'] }])
+  assert.equal(h.messages.length, 1)
+  events.session_shutdown()
 })
