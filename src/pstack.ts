@@ -1,22 +1,8 @@
-import { execFileSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
-import {
-  existsSync,
-  mkdtempSync,
-  readFileSync,
-  readdirSync,
-  realpathSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
+import { existsSync, readFileSync, readdirSync, writeFileSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
 import { dir, root } from './home.js'
-import { git } from './repository.js'
-
-// cursor/plugins, pstack 0.15.51 (MIT). Keep the command index available offline.
-const revision = '3f7f415a493a0d5d42c8a178469f0146e8e7f6a1'
-const checksum = '579152f242d378c46f7270b0efa15634322afaa06fc81d55935eb7f945322aec'
+import { repositoryId } from './worktrees.js'
+import { revision, installResource } from './resources.js'
 export const bundle = join(root, 'pstack', revision + '-lmtp2')
 const skills = [
   'architect',
@@ -88,12 +74,15 @@ export const commands = new Map([
 ])
 
 export function workspace(cwd: string) {
-  const common = git(cwd, 'rev-parse', '--path-format=absolute', '--git-common-dir')
-  const id = createHash('sha256')
-    .update(realpathSync(common || cwd))
-    .digest('hex')
-  dir('pstack', 'workspaces', id, 'skills')
-  return join(root, 'pstack', 'workspaces', id)
+  const id = repositoryId(cwd)
+  const state = dir('workspaces', id)
+  const old = join(root, 'pstack', 'workspaces', id, 'skills')
+  const dest = dir('workspaces', id, 'skills')
+  if (existsSync(old))
+    for (const name of readdirSync(old)) {
+      if (!existsSync(join(dest, name))) renameSync(join(old, name), join(dest, name))
+    }
+  return state
 }
 
 function adapt(file: string, text: string) {
@@ -159,21 +148,8 @@ function adapt(file: string, text: string) {
 }
 
 export async function install() {
-  if (existsSync(bundle)) return
-  const res = await fetch('https://codeload.github.com/cursor/plugins/tar.gz/' + revision, {
-    signal: AbortSignal.timeout(90000),
-  })
-  if (!res.ok) throw Error('pstack download HTTP ' + res.status)
-  const data = Buffer.from(await res.arrayBuffer())
-  if (createHash('sha256').update(data).digest('hex') !== checksum) throw Error('pstack checksum mismatch')
-  const tmp = mkdtempSync(join(dir('pstack'), 'install-'))
-  try {
-    writeFileSync(join(tmp, 'archive'), data)
-    execFileSync('tar', ['xzf', 'archive', '--strip-components=1', 'plugins-' + revision + '/pstack'], {
-      cwd: tmp,
-      stdio: 'ignore',
-    })
-    const tree = join(tmp, 'pstack')
+  dir('pstack')
+  return installResource('pstack', bundle, [''], (tree) => {
     for (const path of commands.values())
       if (!existsSync(join(tree, path))) throw Error('Missing pstack resource ' + path)
     const audit = join(tree, 'skills/poteto-mode/scripts/worktree-audit.sh')
@@ -188,12 +164,5 @@ export async function install() {
       const next = adapt(name, text)
       if (next !== text) writeFileSync(file, next)
     }
-    try {
-      renameSync(tree, bundle)
-    } catch (e) {
-      if (!existsSync(bundle)) throw e
-    }
-  } finally {
-    rmSync(tmp, { recursive: true, force: true })
-  }
+  })
 }

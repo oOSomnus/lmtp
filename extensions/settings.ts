@@ -283,6 +283,18 @@ export function settingsExtension(
         }
         break
       }
+      case 'AskUser':
+      case 'Loop':
+      case 'TeamKit':
+      case 'Skill Creator': {
+        const key = (
+          { AskUser: 'askUser', Loop: 'loop', TeamKit: 'teamKit', 'Skill Creator': 'skillCreator' } as const
+        )[group]
+        if ((await choose('Enabled · ' + on(cfg[key]))) < 0) return false
+        save(cfg, { [key]: !cfg[key] })
+        ui.notify('Restart lmtp to apply the ' + group + ' setting')
+        break
+      }
       case 'pstack': {
         if ((await choose('Enabled · ' + on(cfg.pstack))) < 0) return false
         save(cfg, { pstack: !cfg.pstack })

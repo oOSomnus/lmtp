@@ -311,7 +311,7 @@ test('pstack uses global repository storage, verifies downloads and can be disab
   assert.equal(commands.get('poteto-mode'), 'skills/poteto-mode/SKILL.md')
   assert.equal(commands.get('setup-benny'), 'automations/benny/skills/setup-benny/SKILL.md')
   assert.equal(commands.get('comment-sicko'), 'agents/comment-sicko.md')
-  assert.ok(workspace(cwd).startsWith(join(process.env.LMTP_HOME, 'pstack', 'workspaces')))
+  assert.ok(workspace(cwd).startsWith(join(process.env.LMTP_HOME, 'workspaces')))
   assert.notEqual(workspace(cwd), workspace(tmp))
   assert.ok(!(await plugins({ ...defaults, pstack: false })).some((e) => e.name === 'pstack'))
   t.mock.method(globalThis, 'fetch', async () => new Response('bad archive'))

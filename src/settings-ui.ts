@@ -21,6 +21,10 @@ export const groups = [
   'Context Compression',
   'Gortex',
   'pstack',
+  'AskUser',
+  'Loop',
+  'TeamKit',
+  'Skill Creator',
 ] as const
 export type Group = (typeof groups)[number]
 type Open = (group: Group) => Promise<void>

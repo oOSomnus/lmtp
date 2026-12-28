@@ -61,6 +61,10 @@ export const defaults = {
   search: { enabled: true, model: '', effort: 'default', engine: 'searxng', apiKey: '', searxngUrl: '' },
   gortex: true,
   pstack: true,
+  askUser: true,
+  loop: true,
+  teamKit: true,
+  skillCreator: true,
   compaction: 'pi',
   compressionPercent: 30,
   subagents: {

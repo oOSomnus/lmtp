@@ -76,11 +76,15 @@ if (process.stdin.isTTY && process.stdout.isTTY) {
 const { plugins } = await import('./plugins.js')
 const factories = await plugins(cfg, showStartup)
 const flags = ['--no-context-files', '--no-skills', '--skill', dir('agent', 'skills')]
-if (cfg.pstack) {
+if (cfg.pstack || cfg.skillCreator || cfg.teamKit) {
   const { bundle, workspace } = await import('./pstack.js')
-  process.env.LMTP_PSTACK_BUNDLE = bundle
-  process.env.LMTP_PSTACK = workspace(process.cwd())
-  flags.push('--skill', join(process.env.LMTP_PSTACK, 'skills'))
+  const state = workspace(process.cwd())
+  process.env.LMTP_WORKSPACE = state
+  if (cfg.pstack) {
+    process.env.LMTP_PSTACK_BUNDLE = bundle
+    process.env.LMTP_PSTACK = state
+  }
+  if (cfg.pstack || cfg.skillCreator) flags.push('--skill', join(state, 'skills'))
 }
 const command = ['install', 'remove', 'update', 'list', 'config', 'self-update'].includes(args[0])
 await main(command ? args : [...flags, ...args], { extensionFactories: factories })
