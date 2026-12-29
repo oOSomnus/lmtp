@@ -1,3 +1,5 @@
+import { save } from './preferences.js'
+import { chooseLogo, startupHeader } from './header.js'
 import { skillCreator } from '../extensions/skill-creator.js'
 import { teamKit } from '../extensions/team-kit.js'
 import { loop } from '../extensions/loop.js'
@@ -43,9 +45,22 @@ export async function plugins(cfg: Config, showStartup = true): Promise<InlineEx
     'Settings',
     (pi) => {
       open = settingsExtension(pi, cfg, memory(pi, cfg)!)
+      pi.registerCommand('logo', {
+        description: 'Preview and save LMTP lettering and colors',
+        async handler(_, ctx) {
+          if (!ctx.hasUI || ctx.mode !== 'tui') return
+          const logo = await chooseLogo(ctx.ui, cfg.logo)
+          if (!logo) return
+          save(cfg, { logo })
+          if (showStartup) ctx.ui.setHeader((_tui, theme) => startupHeader(theme, cfg.logo))
+          ctx.ui.notify('Logo saved · ' + logo.font + ' / ' + logo.palette)
+        },
+      })
       pi.on('session_start', (event, ctx) => {
-        if (showStartup && event.reason === 'startup' && ctx.mode === 'tui' && ctx.hasUI)
-          ctx.ui.notify('[Extensions]\n ' + [...loaded].join(', '))
+        if (showStartup && ctx.mode === 'tui' && ctx.hasUI) {
+          ctx.ui.setHeader((_tui, theme) => startupHeader(theme, cfg.logo))
+          if (event.reason === 'startup') ctx.ui.notify('[Extensions]\n ' + [...loaded].join(', '))
+        }
       })
     },
     'Settings, Memory',

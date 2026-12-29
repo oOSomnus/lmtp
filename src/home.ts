@@ -64,6 +64,7 @@ function threshold(input: unknown): Threshold | undefined {
   if (t.type === 'tokens' || (t.type === 'percent' && t.value <= 90)) return t
 }
 export const defaults = {
+  logo: { font: 'Cipher', palette: 'Matrix' },
   search: { enabled: true, model: '', effort: 'default', engine: 'searxng', apiKey: '', searxngUrl: '' },
   gortex: true,
   pstack: true,

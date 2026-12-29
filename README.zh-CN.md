@@ -29,6 +29,7 @@ ln -s "$PWD/dist/src/cli.js" "$HOME/.local/bin/lmtp"
 
 ## 默认行为
 
+- 输入 `/logo` 预览启动标志。用 ↑↓ 切换字形，←→ 切换配色，Enter 保存，Esc 取消。
 - **联网搜索**首次查询时会安装内置 SearXNG，查询内容可能发送给外部搜索引擎。**Gortex** 首次使用时会下载代码索引工具。[配置指南](docs/settings.zh-CN.md)列出了运行条件和关闭方法。
 - **上下文压缩**默认使用 Bili。用 `/context status` 查看生效阈值。主代理和子代理均可按模型使用百分比或固定 token 数。
 - 用 `/subagents` 检查和管理子代理（默认上限 8），用 `/memory` 查看和批量处理当前仓库的分支记忆。

@@ -1,6 +1,12 @@
 import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
-import { matchesKey, truncateToWidth, stripTerminalSequences, wrapTextWithAnsi } from '@earendil-works/pi-tui'
+import {
+  matchesKey,
+  visibleWidth,
+  truncateToWidth,
+  stripTerminalSequences,
+  wrapTextWithAnsi,
+} from '@earendil-works/pi-tui'
 import { Bank, type LocalService } from './hindsight.js'
 import { atomic, branchRepo, git, repo, type Repo } from './repository.js'
 import { audit, history, clearBranch, promote } from './promotion.js'
@@ -171,9 +177,25 @@ async function details(ui: UI, bank: Bank, row?: Row) {
   }
 }
 type Action = 'exit' | 'filter' | 'refresh' | 'global' | 'details' | 'promote' | 'dream' | 'delete'
+type MemoryStatus = { enabled: boolean; auto: boolean }
+const shortcuts = [
+  ['↑↓', 'Navigate'],
+  ['Space', 'Select'],
+  ['a', 'All visible'],
+  ['Enter', 'Details'],
+  ['/', 'Filter'],
+  ['s', 'Sort'],
+  ['g', 'Global'],
+  ['r', 'Refresh'],
+  ['p', 'Promote'],
+  ['d', 'Dream'],
+  ['x', 'Delete'],
+  ['Esc', 'Back'],
+]
+
 function table(
   ui: UI,
-  title: string,
+  status: MemoryStatus,
   view: Summary,
   selected: Set<Row>,
   state: { filter: string; index: number; sort: number },
@@ -226,43 +248,149 @@ function table(
       },
       render(width) {
         const rows = visible()
-        const height = Math.max(1, Math.min(14, tui.terminal.rows - 11))
-        const start = Math.max(0, state.index - height + 1)
-        const lines = [
-          theme.fg(
-            'accent',
-            title + ' · Global ' + view.shared.length + ' · ' + view.rows.length + ' branches',
-          ),
-          'Docs  Pending  Updated     Branch · sort ' +
-            ['name', 'updated', 'pending'][state.sort] +
-            (state.filter ? ' · /' + state.filter : ''),
-        ]
-        for (const [i, row] of rows.slice(start, start + height).entries()) {
-          const text =
-            String(row.ids.length).padEnd(6) +
-            String(row.count).padEnd(9) +
-            (row.updated.slice(0, 10) || 'unknown').padEnd(12) +
-            (selected.has(row) ? '■ ' : '□ ') +
-            (row.r.branch === rootName ? '* ' : '') +
-            row.r.branch +
-            (row.deleted ? ' [deleted]' : '') +
-            (row.busy ? ' [busy]' : '') +
-            (row.unfinished ? ' [unfinished]' : '')
-          lines.push(i + start === state.index ? theme.fg('accent', '› ' + text) : '  ' + text)
+        const border = width >= 40
+        const inner = Math.max(1, width - (border ? 4 : 0))
+        const dim = (s: string) => theme.fg('dim', s)
+        const accent = (s: string) => theme.fg('accent', s)
+        const fit = (s: string, n: number, right = false) => {
+          const text = truncateToWidth(s, Math.max(1, n))
+          const pad = ' '.repeat(Math.max(0, n - visibleWidth(text)))
+          return right ? pad + text : text + pad
         }
-        if (!rows.length) lines.push('No matching branch memories')
+        const frame = (s: string) => (border ? dim('│ ') + fit(s, inner) + dim(' │') : s)
+        const rule = dim('├' + '─'.repeat(Math.max(0, width - 2)) + '┤')
+        const keys: string[] = []
+        const cols = inner >= 60 ? 4 : inner >= 45 ? 3 : inner >= 30 ? 2 : 1
+        const cell = Math.floor(inner / cols)
+        for (let i = 0; i < shortcuts.length; i += cols) {
+          keys.push(
+            (border ? '  ' : '') +
+              shortcuts
+                .slice(i, i + cols)
+                .map(([key, label]) =>
+                  fit(theme.fg(key === 'x' ? 'error' : 'accent', key) + ' ' + theme.fg('muted', label), cell),
+                )
+                .join(''),
+          )
+        }
+        const lines = [
+          border
+            ? dim('╭─ ') + accent(theme.bold('Memory')) + dim(' ' + '─'.repeat(width - 11) + '╮')
+            : accent(theme.bold('Memory')),
+        ]
+        const group = (parts: string[], center = false) => {
+          const output: string[] = []
+          const gap = inner >= 54 ? '    ' : '  '
+          let line = ''
+          const push = () =>
+            output.push(
+              frame(
+                (center ? ' '.repeat(Math.max(0, Math.floor((inner - visibleWidth(line)) / 2))) : '') + line,
+              ),
+            )
+          for (const part of parts) {
+            if (line && visibleWidth(line + gap + part) > inner) {
+              push()
+              line = ''
+            }
+            line += (line ? gap : '') + part
+          }
+          push()
+          return output
+        }
+        const flag = (on: boolean, label: string) =>
+          theme.fg(on ? 'success' : 'muted', (on ? '● ' : '○ ') + label)
         lines.push(
-          selected.size +
-            ' selected · ' +
-            [...selected].reduce((n, r) => n + r.ids.length, 0) +
-            ' documents · ' +
-            [...selected].reduce((n, r) => n + r.count, 0) +
-            ' pending',
-          'Space toggle · a all visible · / filter · s sort',
-          'Enter details · g global · r refresh · Esc back',
-          'p promote · d dream · x delete',
+          ...group([
+            accent(theme.bold('⎇ ' + truncateToWidth(rootName, Math.max(8, inner - 36)))),
+            flag(status.enabled, status.enabled ? 'Enabled' : 'Disabled'),
+            flag(status.auto, 'Auto dream ' + (status.auto ? 'on' : 'off')),
+          ]),
         )
-        return lines.map((l) => truncateToWidth(l, width))
+        const docs = (list: Row[]) => list.reduce((n, row) => n + row.ids.length, 0)
+        lines.push(
+          ...group([
+            view.rows.length + ' branches',
+            docs(view.rows) + ' documents',
+            view.shared.length + ' global',
+          ]),
+        )
+        if (state.filter)
+          lines.push(frame(accent('/ ' + state.filter) + dim(' · ' + rows.length + ' matches')))
+        if (border) lines.push(rule)
+        const short = inner < 44
+        const dateWidth = inner >= 58 ? 10 : short ? 5 : 8
+        const docsWidth = short ? 4 : 6
+        const pendingWidth = short ? 5 : 9
+        const branchWidth = Math.max(1, inner - docsWidth - pendingWidth - dateWidth - 3)
+        const columns = (branch: string, count: string, pending: string, date: string) =>
+          [
+            fit(branch, branchWidth),
+            fit(count, docsWidth, true),
+            fit(pending, pendingWidth, true),
+            fit(date, dateWidth, true),
+          ].join(' ')
+        const heading = (name: string, sort: number) =>
+          state.sort === sort ? accent(name + (sort ? '↓' : '↑')) : dim(name)
+        lines.push(
+          frame(
+            columns(
+              heading('    Branch', 0),
+              dim('Docs'),
+              heading(short ? 'Pend' : 'Pending', 2),
+              heading(short ? 'Date' : 'Updated', 1),
+            ),
+          ),
+        )
+        const footer: string[] = []
+        if (rows.length || selected.size) {
+          if (border) footer.push(rule)
+          const targets = [...selected]
+          footer.push(
+            ...group([
+              accent(targets.length + ' selected'),
+              docs(targets) + ' documents',
+              targets.reduce((n, row) => n + row.count, 0) + ' pending',
+            ]),
+          )
+        }
+        if (border) footer.push(dim('╰' + '─'.repeat(width - 2) + '╯'))
+        const height = Math.max(
+          1,
+          Math.min(14, tui.terminal.rows - lines.length - footer.length - keys.length - 4),
+        )
+        const start = Math.max(0, state.index - height + 1)
+        for (const [i, row] of rows.slice(start, start + height).entries()) {
+          const focused = i + start === state.index
+          const prefix = (focused ? '› ' : '  ') + (selected.has(row) ? theme.fg('success', '■ ') : '□ ')
+          const tags =
+            (row.r.branch === rootName ? accent(' *') : '') +
+            (row.deleted ? theme.fg('error', ' [deleted]') : '') +
+            (row.busy ? theme.fg('warning', ' [busy]') : '') +
+            (row.unfinished ? theme.fg('warning', ' [unfinished]') : '')
+          const name = truncateToWidth(row.r.branch, Math.max(3, branchWidth - 4 - visibleWidth(tags)))
+          const text = columns(
+            prefix + (focused ? accent(name) : name) + tags,
+            String(row.ids.length),
+            row.count ? theme.fg('warning', String(row.count)) : dim('0'),
+            dim(row.updated ? row.updated.slice(dateWidth === 10 ? 0 : 5, 10) : '—'),
+          )
+          lines.push(frame(focused ? theme.bg('selectedBg', text) : text))
+        }
+        if (!rows.length) {
+          if (height >= 4) lines.push(frame(''))
+          lines.push(
+            ...group([state.filter ? 'No matching branch memories' : 'No branch memories yet'], true),
+          )
+          lines.push(
+            ...group(
+              [dim(state.filter ? 'Press / to change the filter.' : 'Memories will appear here when saved.')],
+              true,
+            ),
+          )
+          if (height >= 4) lines.push(frame(''))
+        }
+        return [...lines, ...footer, ...keys].map((line) => truncateToWidth(line, width))
       },
     }
   })
@@ -271,7 +399,7 @@ export async function manageMemory(
   ui: UI,
   root: Repo,
   load: () => Promise<Summary | undefined>,
-  title: string,
+  status: MemoryStatus,
   invalidated: () => void,
   review?: Parameters<typeof promote>[4],
 ) {
@@ -280,7 +408,7 @@ export async function manageMemory(
   const selected = new Set<Row>()
   let view = await load()
   while (view && valid()) {
-    const { action, row } = await table(ui, title, view, selected, state, root.branch)
+    const { action, row } = await table(ui, status, view, selected, state, root.branch)
     if (action === 'exit') return 'Memory manager closed'
     if (action === 'filter') {
       state.filter = (await field(ui, 'Filter branches', state.filter)) ?? state.filter

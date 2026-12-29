@@ -718,7 +718,12 @@ test('named built-ins show once on interactive startup and respect quiet mode', 
   for (const show of [true, false]) {
     const extensions = await plugins(structuredClone({ ...defaults, compaction: 'pi' }), show)
     const messages = []
-    const ctx = { mode: 'tui', hasUI: true, ui: { notify: (m) => messages.push(m) } }
+    const headers = []
+    const ctx = {
+      mode: 'tui',
+      hasUI: true,
+      ui: { setHeader: (h) => headers.push(h), notify: (m) => messages.push(m) },
+    }
     const starts = []
     for (const entry of extensions) {
       assert.ok(entry.name && entry.hidden)
@@ -734,6 +739,12 @@ test('named built-ins show once on interactive startup and respect quiet mode', 
     await announce({ reason: 'startup' }, { ...ctx, mode: 'rpc' })
     await announce({ reason: 'reload' }, ctx)
     await announce({ reason: 'startup' }, ctx)
+    assert.equal(headers.length, show ? 2 : 0)
+    if (show) {
+      const header = headers[0](null, { fg: (_, s) => s, getColorMode: () => 'truecolor' })
+      assert.match(header.render(32)[0], /LMTP/)
+      assert.ok(header.render(100)[0].includes('v' + JSON.parse(readFileSync('package.json')).version))
+    }
     assert.deepEqual(
       messages,
       show
@@ -1328,7 +1339,7 @@ test('repository manager isolates deleted branches, batches dreams and skips a c
       let result
       const component = build(
         { requestRender() {}, terminal: { rows: 30 } },
-        { fg: (_, text) => text },
+        { fg: (_, text) => text, bg: (_, text) => text, bold: (text) => text },
         null,
         (x) => (result = x),
       )
@@ -1348,7 +1359,7 @@ test('repository manager isolates deleted branches, batches dreams and skips a c
     ui,
     root,
     () => inventory(root, api),
-    'Memory',
+    { enabled: true, auto: false },
     () => {},
   )
   assert.deepEqual(dreams, [a.local, b.local])
@@ -1472,4 +1483,97 @@ test('native Pi sessions route all OpenCode Go and OpenAI chat models through me
   api = 'openai-completions'
   await memoryCompletion(agent, 'opencode-go/deepseek-v4.1-flash', 'low', body)
   assert.match(session, /^[0-9a-f-]{36}$/)
+})
+
+test('memory panel adapts to narrow terminals, selection, long names and empty filters', async () => {
+  const { manageMemory } = await import('../dist/src/memory-manager.js')
+  const { visibleWidth } = await import('@earendil-works/pi-tui')
+  const root = repo(cwd)
+  const theme = { fg: (_, s) => s, bg: (_, s) => s, bold: (s) => s }
+  const row = {
+    r: { branch: '开发分支'.repeat(20) },
+    ids: ['a'],
+    count: 2,
+    updated: '2026-12-29',
+    busy: true,
+  }
+  for (const rows of [[], [row]]) {
+    let step = 0
+    const ui = {
+      custom(factory) {
+        if (step++ === 1) return 'absent'
+        let result
+        const panel = factory(
+          { terminal: { rows: 32 }, requestRender() {} },
+          theme,
+          null,
+          (value) => (result = value),
+        )
+        if (rows.length && step === 1) panel.handleInput(' ')
+        for (const width of [32, 48, 64, 80, 120]) {
+          const lines = panel.render(width)
+          assert.ok(lines.every((line) => visibleWidth(line) <= width))
+          const text = lines.join('\n')
+          for (const hint of ['Space Select', 'a All visible', 'x Delete', 'Esc Back'])
+            assert.ok(text.includes(hint))
+          if (!rows.length) assert.match(text, /No branch memories yet/)
+          else {
+            assert.match(text, /1 selected/)
+            if (step > 1) assert.match(text, /No matching branch memories/)
+            else if (width >= 64) assert.match(text, /开发.*busy.*2.*12-29/)
+          }
+        }
+        panel.handleInput(step === 1 && rows.length ? '/' : '\x1b')
+        return result
+      },
+    }
+    await manageMemory(
+      ui,
+      root,
+      async () => ({ rows, shared: [] }),
+      { enabled: true, auto: false },
+      () => {},
+    )
+  }
+})
+
+test('logo gallery previews, wraps, cancels and saves independent style choices', async () => {
+  const { chooseLogo } = await import('../dist/src/header.js')
+  const { visibleWidth } = await import('@earendil-works/pi-tui')
+  const theme = { fg: (_, s) => s, getColorMode: () => 'truecolor' }
+  const current = { font: 'Cipher', palette: 'Matrix' }
+  for (const cancel of [true, false]) {
+    const ui = {
+      custom(factory) {
+        let result = 'pending'
+        const tui = { terminal: { rows: 35 }, requestRender() {} }
+        const panel = factory(tui, theme, null, (v) => (result = v))
+        const gallery = panel.render(80).join('\n')
+        for (const name of ['Cipher', 'Circuit', 'Grid', 'Shell', 'Pixel']) assert.ok(gallery.includes(name))
+        panel.handleInput('\x1b[A')
+        const display = panel.render(80).join('\n')
+        for (const name of ['Drift 3D', 'Slant', 'Vault 3D']) assert.ok(display.includes(name))
+        assert.match(display, /▓/)
+        assert.match(display, /▒/)
+        panel.handleInput('\x1b[A')
+        panel.handleInput('\x1b[A')
+        tui.terminal.rows = 16
+        const drift = panel.render(35)
+        assert.ok(drift.every((line) => visibleWidth(line) <= 35))
+        assert.match(drift.join('\n'), /Drift 3D/)
+        assert.match(panel.render(28).join('\n'), /LMTP/)
+        panel.handleInput('\x1b[A')
+        panel.handleInput('\x1b[D')
+        tui.terminal.rows = 16
+        const preview = panel.render(28)
+        assert.ok(preview.every((line) => visibleWidth(line) <= 28))
+        assert.match(preview.join('\n'), /Pixel/)
+        assert.match(preview.join('\n'), /Aurora/)
+        panel.handleInput(cancel ? '\x1b' : '\r')
+        return result
+      },
+    }
+    assert.deepEqual(await chooseLogo(ui, current), cancel ? undefined : { font: 'Pixel', palette: 'Aurora' })
+    assert.deepEqual(current, { font: 'Cipher', palette: 'Matrix' })
+  }
 })

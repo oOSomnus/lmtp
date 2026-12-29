@@ -304,12 +304,7 @@ export function memory(pi: ExtensionAPI, cfg: Config, child = false) {
           waitForMemory(ctx, 'Loading repository memory · ' + r.branch, async () =>
             inventory(r, await service()),
           ),
-        'Memory · ' +
-          r.branch +
-          ' · ' +
-          (prefs.enabled ? 'on' : 'off') +
-          ' · auto dream ' +
-          (prefs.auto ? 'on' : 'off'),
+        prefs,
         () => configured.clear(),
         reviewer(ctx),
       )

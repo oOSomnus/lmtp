@@ -29,6 +29,7 @@ ln -s "$PWD/dist/src/cli.js" "$HOME/.local/bin/lmtp"
 
 ## What runs by default
 
+- Use `/logo` to preview the startup logo. Press ↑↓ to change lettering, ←→ to change colors, Enter to save or Esc to cancel.
 - **Web search** uses built-in SearXNG on first search. Queries can reach external search engines. **Gortex** downloads a code indexer on first use. See [requirements and settings](docs/settings.md) to configure or disable either tool.
 - **Context compression** defaults to Bili. Use `/context status` to check the active threshold. Both parent and worker models support percentages and fixed token counts.
 - Use `/subagents` to inspect and manage workers (eight slots by default) and `/memory` to manage branch memories across the current repository.
