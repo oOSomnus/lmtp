@@ -1,6 +1,8 @@
 'use client'
 import { useState, useRef, useEffect, useCallback, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { Kanban } from './Kanban'
+import { PiWebTitle } from './PiWebTitle'
 import {
   RuntimePanel,
   Compose,
@@ -38,6 +40,11 @@ type Loop = {
   note: string
 }
 export function Lmtp({
+  navHost,
+  toggleSidebar,
+  sidebarOpen,
+  onNavigate,
+  settings,
   session,
   cwd,
   ensure,
@@ -45,6 +52,11 @@ export function Lmtp({
   linked,
   refresh,
 }: {
+  navHost: HTMLElement | null
+  toggleSidebar: () => void
+  sidebarOpen: boolean
+  onNavigate: () => void
+  settings: () => void
   projects: string[]
   linked?: boolean
   refresh: () => void
@@ -84,6 +96,10 @@ export function Lmtp({
     }
   }
   async function open(key: Tab) {
+    sessionStorage.setItem('lmtp.workspace', key === 'board' ? 'board' : 'chat')
+    if (key === 'board') sessionStorage.setItem('lmtp.boardSession', session || '')
+    else if (location.hash.startsWith('#kanban='))
+      history.replaceState(history.state, '', location.pathname + location.search)
     setTab(key)
     if (!dialog.current?.open) dialog.current?.show()
     if (!session && !draft && cwd && !creating.current) {
@@ -101,12 +117,22 @@ export function Lmtp({
     }
   }
   useEffect(() => {
-    if (linked || (cwd && location.hash.startsWith('#kanban='))) void open('board')
+    if (tab) return
+    if (
+      location.hash.startsWith('#kanban=') ||
+      (linked && sessionStorage.getItem('lmtp.chatSession') !== session) ||
+      (sessionStorage.getItem('lmtp.workspace') === 'board' &&
+        !location.hash &&
+        (!new URLSearchParams(location.search).has('session') ||
+          (!!session && sessionStorage.getItem('lmtp.boardSession') === session)))
+    )
+      void open('board')
   }, [linked, cwd])
   useEffect(() => {
     if (!tab) return
     const escape = (e: KeyboardEvent) => {
       if (
+        !(e.target as Element)?.closest?.('details[open]') &&
         e.key === 'Escape' &&
         !e.defaultPrevented &&
         !e.isComposing &&
@@ -121,79 +147,140 @@ export function Lmtp({
     document.addEventListener('keydown', escape, true)
     return () => document.removeEventListener('keydown', escape, true)
   }, [tab])
-  const nav = tabs.map((key, i) => (
+  function chat() {
+    if (session) sessionStorage.setItem('lmtp.chatSession', session)
+    sessionStorage.setItem('lmtp.workspace', 'chat')
+    dialog.current?.close()
+    onNavigate()
+  }
+  function choose(key: Tab) {
+    onNavigate()
+    void open(key)
+  }
+  const tools = tabs.slice(1).map((key, i) => (
     <button
+      type="button"
       key={key}
-      title={labels[i]}
-      aria-label={labels[i]}
+      data-tool={key}
       aria-pressed={tab === key}
-      onClick={(e) =>
-        tab === key && e.currentTarget.closest('.lm-rail') ? dialog.current?.close() : open(key)
-      }
+      onClick={(e) => {
+        e.currentTarget.closest('details')?.removeAttribute('open')
+        choose(key)
+      }}
     >
       <svg
+        aria-hidden="true"
         viewBox="0 0 24 24"
-        width="21"
-        height="21"
-        stroke="currentColor"
-        strokeWidth="1.55"
-        strokeLinecap="round"
-        strokeLinejoin="round"
+        width="17"
+        height="17"
         fill="none"
+        stroke="currentColor"
+        strokeWidth="1.7"
       >
-        <path d={icons[i]} />
+        <path d={icons[i + 1]} />
       </svg>
-      <span>{labels[i]}</span>
+      {labels[i + 1]}
     </button>
   ))
   return (
     <>
-      <nav className="lm-rail" aria-label="LMTP">
-        <strong>LM</strong>
-        {nav}
-      </nav>
+      {navHost &&
+        createPortal(
+          <nav className="lm-rail" aria-label="lmtp">
+            <PiWebTitle />
+            <button type="button" data-workspace="chat" aria-pressed={!tab} onClick={chat}>
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                width="18"
+                height="18"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.7"
+              >
+                <path d="M4 4h16v13H9l-5 4zM8 9h8m-8 4h5" />
+              </svg>
+              {t('settings.chat')}
+            </button>
+            <button
+              type="button"
+              data-workspace="board"
+              aria-pressed={tab === 'board'}
+              onClick={() => choose('board')}
+            >
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                width="18"
+                height="18"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.7"
+              >
+                <path d={icons[0]} />
+              </svg>
+              {labels[0]}
+            </button>
+            <details
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.currentTarget.open = false
+                  e.currentTarget.querySelector('summary')?.focus()
+                }
+              }}
+            >
+              <summary>{tab && tab !== 'board' ? labels[tabs.indexOf(tab)] : t('tools.label')}</summary>
+              {tools}
+            </details>
+          </nav>,
+          navHost,
+        )}
       <dialog
         className="lm"
-        aria-label={tab ? labels[tabs.indexOf(tab)] : 'LMTP'}
+        data-workspace={tab}
+        aria-label={tab ? labels[tabs.indexOf(tab)] : 'lmtp'}
         ref={dialog}
         onClose={() => {
+          sessionStorage.setItem('lmtp.workspace', 'chat')
           setTab(null)
+          if (session) sessionStorage.setItem('lmtp.chatSession', session)
           if (location.hash.startsWith('#kanban='))
             history.replaceState(history.state, '', location.pathname + location.search)
         }}
       >
         {tab && (
           <>
-            <div
-              className="lm-grip"
-              role="separator"
-              aria-orientation="vertical"
-              aria-label="LMTP"
-              tabIndex={0}
-              onKeyDown={(e) => {
-                if (['ArrowLeft', 'ArrowRight'].includes(e.key)) {
-                  e.preventDefault()
-                  const el = dialog.current!
-                  el.style.setProperty(
-                    '--lm-width',
-                    el.offsetWidth + (e.key === 'ArrowLeft' ? 40 : -40) + 'px',
-                  )
-                }
-              }}
-              onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
-              onPointerMove={(e) => {
-                if (e.currentTarget.hasPointerCapture(e.pointerId))
-                  dialog.current?.style.setProperty('--lm-width', window.innerWidth - e.clientX + 'px')
-              }}
-            />
             <header>
-              <b>{tab ? labels[tabs.indexOf(tab)] : 'LMTP'}</b>
+              <button
+                type="button"
+                onClick={toggleSidebar}
+                aria-label={sidebarOpen ? t('sidebar.hide') : t('sidebar.show')}
+              >
+                <svg
+                  aria-hidden="true"
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.7"
+                >
+                  <path d="M3 4h18v16H3zM9 4v16" />
+                </svg>
+              </button>
+              <b>{labels[tabs.indexOf(tab)]}</b>
               <span dir="ltr">{cwd}</span>
-              <button onClick={() => dialog.current?.close()} aria-label={t('lmtp.Close')}>
-                ×
+              <button type="button" onClick={chat}>
+                {t('settings.chat')}
               </button>
             </header>
-            <nav>{nav}</nav>
+            {navHost &&
+              createPortal(
+                <button className="workspace-settings" onClick={settings}>
+                  {t('settings.title')}
+                </button>,
+                navHost,
+              )}
             <main>
               {!cwd && !starter ? (
                 <form
@@ -216,6 +303,7 @@ export function Lmtp({
                 <p role="alert">{error}</p>
               ) : session || draft ? (
                 <Pane
+                  navHost={sidebarOpen ? navHost : null}
                   cwd={cwd || starter}
                   projects={projects}
                   linked={linked}
@@ -236,6 +324,7 @@ export function Lmtp({
   )
 }
 function Pane({
+  navHost,
   session,
   tab,
   t,
@@ -244,6 +333,7 @@ function Pane({
   linked,
   refresh,
 }: {
+  navHost: HTMLElement | null
   session: string
   tab: Tab
   t: T
@@ -308,7 +398,7 @@ function Pane({
     model: t('lmtp.Defaultagentmodel'),
   }
   let view: ReactNode
-  if (tab === 'board') return <Kanban {...{ cwd, session, projects, linked, refresh, t }} />
+  if (tab === 'board') return <Kanban {...{ navHost, cwd, session, projects, linked, refresh, t }} />
   if (tab === 'memory') view = <Memory session={session} t={t} />
   else if (!data)
     view = error ? <button onClick={() => run({})}>{t('lmtp.Retry')}</button> : t('lmtp.Loading')

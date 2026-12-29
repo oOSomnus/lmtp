@@ -1853,8 +1853,8 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
   const isStrayClick = (e: React.MouseEvent) => isRunEndStrayClick(e.detail, performance.now() - runEndedAtRef.current);
 
   useEffect(() => {
-    if (!isMobile) setControlsMenuOpen(false);
-  }, [isMobile]);
+    setControlsMenuOpen(false);
+  }, [isMobile, isStreaming]);
 
 
 
@@ -2837,7 +2837,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
             position: "relative",
             marginLeft: isMobile ? 0 : "auto",
           }}>
-            {isMobile && (
+            {(!isStreaming || isMobile) && (
               <button
                 type="button"
                  title={controlsMenuOpen ? undefined : t("chat.moreControls")}
@@ -2880,23 +2880,23 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
               </button>
             )}
             <div style={{
-              display: isMobile ? (controlsMenuOpen ? "flex" : "none") : "flex",
+              display: controlsMenuOpen || (isStreaming && !isMobile) ? "flex" : "none",
               alignItems: "center",
               gap: isMobile ? 1 : 2,
-              ...(isMobile ? {
+              ...(isMobile || !isStreaming ? {
                 position: "absolute",
                 right: 0,
                 bottom: 0,
                 zIndex: 60,
                 padding: 1,
                 width: "max-content",
-                maxWidth: "calc(100vw - 32px)",
+                maxWidth: "min(560px, calc(100dvi - 32px))",
                 flexWrap: "nowrap",
                 justifyContent: "flex-end",
                 border: "1px solid color-mix(in srgb, var(--border) 72%, transparent)",
                 borderRadius: 10,
                 background: "color-mix(in srgb, var(--bg-panel) 92%, var(--bg))",
-                boxShadow: "0 8px 24px rgba(0,0,0,0.14)",
+                boxShadow: "0 4px 16px var(--border)",
                 backdropFilter: "blur(10px)",
               } : null),
             }}>
@@ -3190,7 +3190,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
                 )}
               </button>
             )}
-            {isMobile && controlsMenuOpen && (
+            {controlsMenuOpen && (
               <button
                 type="button"
                  title={t("chat.collapseControls")}

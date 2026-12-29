@@ -703,7 +703,7 @@ export const arLocale: LocalePlugin = {
     "sidebar.worktreePath": "Worktree: {path}",
     "sidebar.removeWorktreeTitle": "إزالة نسخة worktree المسحوبة {path}؛ يبقى الفرع",
     "sidebar.removeWorktreeHeading": "إزالة {name}",
-    "sidebar.brandLabel": "Pi Web، الإصدارات: web {app}، pi {pi}",
+    "sidebar.brandLabel": "lmtp، الإصدارات: web {app}، pi {pi}",
     "sidebar.tabsLabel": "عرض الشريط الجانبي",
     "sidebar.tabSessions": "الجلسات",
     "sidebar.tabFiles": "الملفات",

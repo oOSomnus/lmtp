@@ -318,6 +318,7 @@ export function AppShell() {
   // its language, app/page.tsx), so the width is known: a phone's drawer starts
   // closed. An effect that closed it would come late: what a mount effect sets
   // has React's idle priority here, and the chat can show first.
+  const [workspaceNav, setWorkspaceNav] = useState<HTMLDivElement | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(() => sidebarOpenAtBreakpoint(isMobile, !initialNavigation.sidebarCollapsed));
   const desktopSidebarOpenRef = useRef(!initialNavigation.sidebarCollapsed);
   // True once a closing sidebar has finished its slide: CSS stops rendering the
@@ -1941,7 +1942,7 @@ export function AppShell() {
   const activeAgentTab = agentTabs.find((tab) => `agent:${tab.sessionId}` === activeFileTabId) ?? null;
   const activeLongLivedTab = longLivedTabs.find((tab) => tab.id === activeFileTabId) ?? null;
   const activeCwdName = activeCwd ? getFileName(activeCwd) || activeCwd : null;
-  const windowTitle = activeCwdName ? `${activeCwdName} - LMTP` : "LMTP";
+  const windowTitle = activeCwdName ? `${activeCwdName} - lmtp` : "lmtp";
 
   useEffect(() => {
     const syncWindowTitle = () => {
@@ -2730,7 +2731,7 @@ export function AppShell() {
 
   return (
     <OpenSessionContext.Provider value={openSessionInPage}>
-    <div style={{
+    <div className="workspace-shell" style={{
       display: "flex",
       width: "100%",
       height: "var(--app-viewport-height, 100dvh)",
@@ -2739,15 +2740,6 @@ export function AppShell() {
       overflow: "hidden",
       background: "var(--bg)",
     }}>
-      <Lmtp
-        projects={sessionCatalog.map((s) => s.cwd)}
-        linked={selectedSession?.name?.startsWith("[Kanban] ")}
-        refresh={() => setRefreshKey((k) => k + 1)}
-        ensure={() => lmtpSession.current?.()}
-        key={selectedSessionId ?? newSessionDraftKey}
-        session={selectedSessionId}
-        cwd={chatCwd}
-      />
       {/* Mobile overlay backdrop */}
       <div
         className="sidebar-overlay-backdrop"
@@ -2781,6 +2773,7 @@ export function AppShell() {
           zIndex: 200,
         } as React.CSSProperties}
       >
+        <div ref={setWorkspaceNav} className="workspace-nav" />
         {sidebarContent}
       </div>
       {sidebarOpen && (
@@ -2794,12 +2787,27 @@ export function AppShell() {
         />
       )}
 
+      <Lmtp
+        navHost={workspaceNav}
+        toggleSidebar={handleSidebarToggle}
+        sidebarOpen={sidebarOpen}
+        onNavigate={() => { if (isMobile) closeSidebar(); }}
+        settings={() => openSettingsSection("general")}
+        projects={sessionCatalog.map((s) => s.cwd)}
+        linked={selectedSession?.name?.startsWith("[Kanban] ")}
+        refresh={() => setRefreshKey((k) => k + 1)}
+        ensure={() => lmtpSession.current?.()}
+        key={selectedSessionId ?? newSessionDraftKey}
+        session={selectedSessionId}
+        cwd={chatCwd}
+      />
       {/* Center: chat */}
       <div inert={rightPanelFullWidth} style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden", minWidth: 0 }}>
         {/* Top bar with sidebar toggle */}
         <div ref={topBarRef} style={{ flexShrink: 0, background: "var(--bg-panel)" }}>
         <div style={{ display: "flex", alignItems: "center", position: "relative", borderBottom: "1px solid var(--border)", height: "calc(var(--top-bar-height) + env(safe-area-inset-top))", paddingTop: "env(safe-area-inset-top)" }}>
           <button
+            data-toggle-sidebar=""
             onClick={handleSidebarToggle}
              title={sidebarOpen ? translate("sidebar.hide") : translate("sidebar.show")}
              aria-label={sidebarOpen ? translate("sidebar.hide") : translate("sidebar.show")}

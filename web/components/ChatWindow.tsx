@@ -1669,7 +1669,7 @@ export function ChatWindow({ lmtpSession, session, searchTarget, onSearchTargetH
                   <div className="new-session-brand">
                     <Image src="/icons/icon-192.png" width={40} height={40} alt="" priority className="new-session-logo" />
                     <div className="new-session-brand-text">
-                      <span className="new-session-brand-name">LMTP</span>
+                      <span className="new-session-brand-name">lmtp</span>
                       <span className="new-session-meta">
                         <span>web v{process.env.NEXT_PUBLIC_APP_VERSION ?? "0.0.0"}</span>
                         <NewSessionUpdateLink label={(version) => t("appUpdate.releaseNotes", { version })} />

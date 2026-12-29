@@ -13,9 +13,9 @@ import "./session-info.css";
 
 import "./lmtp.css";
 export const metadata: Metadata = {
-  title: "LMTP",
-  description: "LMTP interface for the pi coding agent",
-  applicationName: "LMTP",
+  title: "lmtp",
+  description: "lmtp interface for the pi coding agent",
+  applicationName: "lmtp",
   icons: {
     icon: [
       {
@@ -35,7 +35,7 @@ export const metadata: Metadata = {
   appleWebApp: {
     capable: true,
     statusBarStyle: "black-translucent",
-    title: "LMTP",
+    title: "lmtp",
   },
   formatDetection: {
     telephone: false,

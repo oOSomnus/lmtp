@@ -56,15 +56,45 @@ try {
   await page.goto(url + '/?cwd=' + encodeURIComponent(project))
   await page.locator('#web-login-password').fill(password)
   await page.locator('#web-login-password').press('Enter')
-  await page.waitForSelector('.lm-rail')
+  await page.waitForSelector('.lm-rail', { state: 'attached' })
   await page.waitForTimeout(1800)
-  const rail = page.locator('.lm-rail button')
-  await rail.nth(2).click()
+  const lightPalettes = await page.evaluate(() => {
+    const root = document.documentElement
+    const original = root.dataset.theme
+    try {
+      return ['light', 'mist', 'lilac', 'sand', 'rose', 'contrast-light'].map((theme) => {
+        root.dataset.theme = theme
+        return getComputedStyle(document.querySelector('#session-sidebar')).backgroundColor
+      })
+    } finally {
+      root.dataset.theme = original
+    }
+  })
+  assert.equal(
+    new Set(lightPalettes).size,
+    lightPalettes.length,
+    'Light themes must render distinct sidebar colours',
+  )
+  const navigate = async (destination) => {
+    if (!(await page.locator('#session-sidebar').evaluate((el) => el.classList.contains('sidebar-open')))) {
+      if (await page.locator('dialog.lm[open]').count())
+        await page.locator('dialog.lm header button').first().click()
+      else await page.locator('[data-toggle-sidebar]').click()
+    }
+    const nav = page.locator('.lm-rail')
+    if (destination === 'board' || destination === 'chat') {
+      await nav.locator('[data-workspace="' + destination + '"]').click()
+    } else {
+      await nav.locator('summary').click()
+      await nav.locator('[data-tool="' + destination + '"]').click()
+    }
+  }
+  await navigate('tasks')
   const pane = page.locator('dialog.lm')
   await pane.locator('textarea').fill('Browser task')
   await pane.locator('.lm-primary').click()
   await pane.getByText(/task-1.*Browser task/).waitFor()
-  await pane.locator('nav button').nth(0).click()
+  await navigate('board')
   await pane.locator('textarea').fill('Local board test')
   await pane.locator('.lm-primary').click()
   await pane.locator('.lm-run').waitFor()
@@ -82,7 +112,13 @@ try {
       sidebar: box('.lm-split aside').bottom,
     }
   })
-  assert.ok(!layout.modal && layout.left > 300 && layout.right === 1705, JSON.stringify(layout))
+  assert.ok(
+    !layout.modal &&
+      Math.abs(layout.left - (await page.locator('#session-sidebar').evaluate((el) => el.offsetWidth))) <
+        10 &&
+      layout.right === 1705,
+    JSON.stringify(layout),
+  )
   assert.ok(layout.feed > 300 && Math.abs(layout.bottom - layout.sidebar) < 4, JSON.stringify(layout))
   await assertEventually(
     async () =>
@@ -94,37 +130,43 @@ try {
     'open thread read receipt',
   )
   if (process.env.LMTP_SCREENSHOT) await page.screenshot({ path: '/tmp/lmtp-board.png' })
-  await pane.locator('nav button').nth(5).click()
+  await navigate('memory')
   await pane
     .locator('pre')
     .filter({ hasText: /memory|Hindsight/i })
     .waitFor()
   await page.keyboard.press('Escape')
   if (process.env.LMTP_SCREENSHOT) await page.screenshot({ path: '/tmp/lmtp-main.png' })
-  await rail.nth(1).click()
+  await navigate('agents')
   await pane.locator('select[name=role]').waitFor()
-  await pane.locator('nav button').nth(4).click()
+  await navigate('loops')
   await pane.locator('textarea').fill('1h Local check')
   await pane.locator('.lm-primary').click()
   await pane.getByText(/1h.*Local check/).waitFor()
-  await pane.locator('nav button').nth(6).click()
+  await navigate('git')
   await pane.getByText('main', { exact: true }).waitFor()
   await page.keyboard.press('Escape')
   await page.reload()
-  await page.waitForSelector('.lm-rail')
+  await page.waitForSelector('.lm-rail', { state: 'attached' })
   await page.waitForTimeout(1500)
+  await page.setViewportSize({ width: 900, height: 900 })
+  await navigate('board')
+  await pane.locator('.lm-board').waitFor()
+  if (process.env.LMTP_SCREENSHOT) await page.screenshot({ path: '/tmp/lmtp-tablet.png' })
+  await navigate('chat')
+  await pane.waitFor({ state: 'hidden' })
   await page.setViewportSize({ width: 390, height: 844 })
-  await rail.first().click()
+  await navigate('board')
   await pane.getByText('Local board test', { exact: true }).waitFor()
-  await pane.locator('nav button').last().click()
+  await navigate('settings')
   await pane.locator('input[type=checkbox]').first().waitFor()
   if (process.env.LMTP_SCREENSHOT) await page.screenshot({ path: '/tmp/lmtp-mobile.png' })
   const other = join(tmp, 'second')
   execFileSync('git', ['init', '-q', '-b', 'main', other])
   await page.goto(url + '/?cwd=' + encodeURIComponent(other))
-  await page.waitForSelector('.lm-rail')
+  await page.waitForSelector('.lm-rail', { state: 'attached' })
   await page.waitForTimeout(1500)
-  await rail.first().click()
+  await navigate('board')
   await pane.locator('.lm-board').waitFor()
   assert.equal(await pane.locator('.lm-card').count(), 1)
   await pane.locator('.lm-target').waitFor()

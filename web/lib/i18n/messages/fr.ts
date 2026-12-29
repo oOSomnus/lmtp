@@ -703,7 +703,7 @@ export const frLocale: LocalePlugin = {
     "sidebar.worktreePath": "Worktree : {path}",
     "sidebar.removeWorktreeTitle": "Supprimer le checkout du worktree {path} ; la branche est conservée",
     "sidebar.removeWorktreeHeading": "Supprimer {name}",
-    "sidebar.brandLabel": "Pi Web, versions : web {app}, pi {pi}",
+    "sidebar.brandLabel": "lmtp, versions : web {app}, pi {pi}",
     "sidebar.tabsLabel": "Vue de la barre latérale",
     "sidebar.tabSessions": "Sessions",
     "sidebar.tabFiles": "Fichiers",

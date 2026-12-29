@@ -1,4 +1,6 @@
 'use client'
+import { createPortal } from 'react-dom'
+import { sessionDeepLink } from '@/lib/session-links'
 import { useState, useCallback, useEffect, useRef } from 'react'
 import {
   RuntimePanel,
@@ -40,6 +42,7 @@ type Target = { path: string; branch: string }
 const shortBranch = (b: string) => b.replace(/^refs\/heads\//, '') || '—'
 const clock = (time: number) => new Date(time).toLocaleTimeString()
 export function Kanban({
+  navHost,
   session,
   cwd,
   projects,
@@ -47,6 +50,7 @@ export function Kanban({
   refresh,
   t,
 }: {
+  navHost: HTMLElement | null
   session: string
   cwd: string
   projects: string[]
@@ -200,22 +204,57 @@ export function Kanban({
   ]
   const current = resolvedFor === target ? targets[0] : undefined
   const job = data?.jobs.find((j) => j.id === id)
+  const filters = data && (
+    <div className="lm-row lm-filters">
+      <select aria-label={t('lmtp.Status')} value={status} onChange={(e) => chooseStatus(e.target.value)}>
+        <option value="">{t('lmtp.Status')}</option>
+        {groups.flat().map((v) => (
+          <option key={v}>{v}</option>
+        ))}
+      </select>
+      <button aria-pressed={unread} onClick={() => unreadOnly(!unread)}>
+        {t('lmtp.Inbox')}
+      </button>
+      <select aria-label={t('lmtp.AllProjects')} value={filter} onChange={(e) => select(e.target.value)}>
+        <option value="">{t('lmtp.AllProjects')}</option>
+        {paths.map((p) => (
+          <option key={p}>{p}</option>
+        ))}
+      </select>
+      <select aria-label={t('lmtp.BranchFilter')} value={branch} onChange={(e) => byBranch(e.target.value)}>
+        <option value="">{t('lmtp.BranchFilter')}</option>
+        {[...new Set(data.jobs.map((j) => j.branch))].map((v) => (
+          <option key={v} value={v}>
+            {shortBranch(v)}
+          </option>
+        ))}
+      </select>
+      <input
+        aria-label={t('lmtp.FilterJobs')}
+        type="search"
+        placeholder={t('lmtp.FilterJobs')}
+        value={query}
+        onChange={(e) => search(e.target.value)}
+      />
+    </div>
+  )
   function card(j: Job) {
     return (
       <button
         className="lm-card"
+        aria-current={id === j.id ? true : undefined}
         key={j.id}
         onClick={() => {
           navigate(j.id)
         }}
       >
         <small title={j.cwd}>
-          {j.cwd.split('/').pop()} · {shortBranch(j.branch)}
+          {j.cwd.split('/').pop()} / {shortBranch(j.branch)}
         </small>
         <strong>{j.prompt}</strong>
         <small>
-          {data?.mail.some((m) => m.job === j.id && m.unread) ? '● ' : ''}
-          {j.status} ·{' '}
+          {data?.mail.some((m) => m.job === j.id && m.unread) ? t('lmtp.Inbox') + ' / ' : ''}
+          {j.status} /{' '}
           {j.running ? duration(Date.now() - (j.started || j.updated)) : new Date(j.updated).toLocaleString()}
         </small>
       </button>
@@ -248,8 +287,20 @@ export function Kanban({
               }
             </button>
           ))}
+          {job?.sessionId && (
+            <a
+              className="workspace-chat-link"
+              href={sessionDeepLink(job.sessionId)}
+              onClick={() => {
+                sessionStorage.setItem('lmtp.chatSession', job.sessionId!)
+                sessionStorage.setItem('lmtp.workspace', 'chat')
+              }}
+            >
+              {t('agentSwitcher.openInMainChat')}
+            </a>
+          )}
           <small>
-            {data?.jobs.filter((j) => j.running).length || 0} {t('lmtp.Running')} · {data?.jobs.length || 0}{' '}
+            {data?.jobs.filter((j) => j.running).length || 0} {t('lmtp.Running')} / {data?.jobs.length || 0}{' '}
             {t('lmtp.Tasks')}
           </small>
         </div>
@@ -257,7 +308,10 @@ export function Kanban({
           t('lmtp.Loading')
         ) : id ? (
           job && data.id === id ? (
-            <RunView key={id} {...{ job, data, session, run, call, t }} />
+            <div className="workspace-detail">
+              <div className="workspace-job-list">{jobs.map(card)}</div>
+              <RunView key={id} {...{ job, data, session, run, call, t }} />
+            </div>
           ) : (
             t('lmtp.Loading')
           )
@@ -296,7 +350,7 @@ export function Kanban({
             ) : (
               current && (
                 <small className="lm-target" dir="ltr">
-                  {current.path} · {shortBranch(current.branch)}
+                  {current.path} / {shortBranch(current.branch)}
                 </small>
               )
             )}
@@ -321,49 +375,24 @@ export function Kanban({
                 </div>
               </article>
             )}
-            <div className="lm-row lm-filters">
-              <select
-                aria-label={t('lmtp.Status')}
-                value={status}
-                onChange={(e) => chooseStatus(e.target.value)}
-              >
-                <option value="">{t('lmtp.Status')}</option>
-                {groups.flat().map((v) => (
-                  <option key={v}>{v}</option>
-                ))}
-              </select>
-              <button aria-pressed={unread} onClick={() => unreadOnly(!unread)}>
-                ● {t('lmtp.Inbox')}
-              </button>
-              <select
-                aria-label={t('lmtp.AllProjects')}
-                value={filter}
-                onChange={(e) => select(e.target.value)}
-              >
-                <option value="">{t('lmtp.AllProjects')}</option>
-                {paths.map((p) => (
-                  <option key={p}>{p}</option>
-                ))}
-              </select>
-              <select
-                aria-label={t('lmtp.BranchFilter')}
-                value={branch}
-                onChange={(e) => byBranch(e.target.value)}
-              >
-                <option value="">{t('lmtp.BranchFilter')}</option>
-                {[...new Set(data.jobs.map((j) => j.branch))].map((v) => (
-                  <option key={v} value={v}>
-                    {shortBranch(v)}
-                  </option>
-                ))}
-              </select>
-              <input
-                type="search"
-                placeholder={t('lmtp.FilterJobs')}
-                value={query}
-                onChange={(e) => search(e.target.value)}
-              />
-            </div>
+            {navHost ? (
+              createPortal(
+                <fieldset disabled={busy} className="workspace-filters">
+                  {filters}
+                </fieldset>,
+                navHost,
+              )
+            ) : (
+              <details className="workspace-filter-menu">
+                <summary>
+                  {t('lmtp.FilterJobs')}
+                  {status || branch || filter || query || unread
+                    ? ' (' + [status, branch, filter, query, unread].filter(Boolean).length + ')'
+                    : ''}
+                </summary>
+                {filters}
+              </details>
+            )}
             {mode === 'board' ? (
               <div className="lm-board">
                 {groups.map((g, i) => {
@@ -371,7 +400,7 @@ export function Kanban({
                   return (
                     <section key={i}>
                       <b>
-                        {labels[i]} · {rows.length}
+                        {labels[i]} / {rows.length}
                       </b>
                       {rows.map(card)}
                     </section>
@@ -391,8 +420,8 @@ export function Kanban({
                       navigate(m.job)
                     }}
                   >
-                    {m.unread ? '● ' : ''}
-                    {m.kind} · {m.body}
+                    {m.unread ? t('lmtp.Inbox') + ' / ' : ''}
+                    {m.kind} / {m.body}
                   </button>
                 ))
             )}
@@ -504,7 +533,7 @@ function RunView({
           {t('lmtp.Activity')}
         </button>
         <small>
-          {j.cwd} · {shortBranch(j.branch)} · {j.model} · {t('lmtp.Round')} {j.run || 0}
+          {j.cwd} / {shortBranch(j.branch)} / {j.model} / {t('lmtp.Round')} {j.run || 0}
         </small>
       </div>
       <h2>{j.prompt}</h2>
@@ -578,10 +607,10 @@ function RunView({
               ? agents.map((a) => (
                   <article key={a.id}>
                     <b>
-                      {a.role} · {a.status}
+                      {a.role} / {a.status}
                     </b>
                     <small>
-                      {a.id} · {a.model} · {a.task_id} · {a.isolation}
+                      {a.id} / {a.model} / {a.task_id} / {a.isolation}
                     </small>
                     <p>{a.prompt}</p>
                     <pre>{a.output}</pre>
@@ -591,10 +620,10 @@ function RunView({
                 ? tasks.map((a) => (
                     <article key={a.id}>
                       <b>
-                        {a.id} · {a.title}
+                        {a.id} / {a.title}
                       </b>
                       <small>
-                        {a.status} · {a.owner} ← {a.depends.join(', ')}
+                        {a.status} / {a.owner} ← {a.depends.join(', ')}
                       </small>
                       <pre>{a.progress || a.result}</pre>
                     </article>
@@ -614,8 +643,8 @@ function RunView({
                           </b>
                         )}
                         <small>
-                          {e.time ? clock(e.time) : ''} · {e.agent || 'Kanban'}{' '}
-                          {e.elapsed != null ? ' · ' + e.elapsed + 'ms' : ''}{' '}
+                          {e.time ? clock(e.time) : ''} / {e.agent || 'Kanban'}{' '}
+                          {e.elapsed != null ? ' / ' + e.elapsed + 'ms' : ''}{' '}
                           {e.tokens ? e.tokens + ' tokens' : ''}
                         </small>
                         {e.tool ? (
@@ -658,15 +687,15 @@ function RunView({
           <b>{t('lmtp.Activity')}</b>
           {j.waiting && <small role="status">{j.waiting}</small>}
           <small>
-            {j.started ? duration((j.running ? Date.now() : j.updated) - j.started) : ''} · Σ{' '}
+            {j.started ? duration((j.running ? Date.now() : j.updated) - j.started) : ''} / Σ{' '}
             {usage.toLocaleString()} tokens{' '}
-            {data.metrics?.cached != null ? ' · cache ' + data.metrics.cached.toLocaleString() : ''}{' '}
-            {cost > 0 ? ' · $' + cost.toFixed(4) : ''}
+            {data.metrics?.cached != null ? ' / cache ' + data.metrics.cached.toLocaleString() : ''}{' '}
+            {cost > 0 ? ' / $' + cost.toFixed(4) : ''}
           </small>
           <RuntimePanel runtime={data.runtime} />
           {context?.context && (
             <small>
-              Operator · {Math.round((100 * (context.tokens || 0)) / context.context)}%{' '}
+              Operator / {Math.round((100 * (context.tokens || 0)) / context.context)}%{' '}
               <progress max={context.context} value={context.tokens} />
             </small>
           )}
@@ -679,7 +708,7 @@ function RunView({
                 only(false)
               }}
             >
-              {t('lmtp.Checks')} · ✓ {checks.passed}　✗ {checks.failed}
+              {t('lmtp.Checks')} / ✓ {checks.passed}　✗ {checks.failed}
             </button>
           )}
           {files.length > 0 && (
@@ -691,11 +720,11 @@ function RunView({
                 only(false)
               }}
             >
-              {t('lmtp.Files')} · {new Set(files.map((e) => e.body.split('\n')[0])).size}
+              {t('lmtp.Files')} / {new Set(files.map((e) => e.body.split('\n')[0])).size}
             </button>
           )}
           <b>
-            {t('lmtp.Subagents')} · {agents.length}
+            {t('lmtp.Subagents')} / {agents.length}
           </b>
           {agents.map((a) => (
             <button
@@ -708,7 +737,7 @@ function RunView({
               }}
             >
               <span style={{ width: '100%' }}>
-                ↳ {a.role} · {a.status} {a.started && duration((a.ended || Date.now()) - a.started)}
+                ↳ {a.role} / {a.status} {a.started && duration((a.ended || Date.now()) - a.started)}
                 {a.started && (
                   <span className="lm-bar">
                     <i
@@ -723,7 +752,7 @@ function RunView({
             </button>
           ))}
           <b>
-            {t('lmtp.Tasks')} · {done}/{tasks.length}
+            {t('lmtp.Tasks')} / {done}/{tasks.length}
           </b>
           {!!tasks.length && <progress value={done} max={tasks.length} />}
           {tasks.map((a) => (
