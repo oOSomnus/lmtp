@@ -4,7 +4,7 @@ import { Type } from 'typebox'
 import { result } from '../src/common.js'
 import { records, type Activity } from '../src/session-data.js'
 
-const question = Type.Object({
+export const question = Type.Object({
   question: Type.String({ minLength: 1 }),
   type: Type.Union(['single', 'multiple', 'text', 'confirm'].map((t) => Type.Literal(t))),
   options: Type.Optional(
@@ -18,7 +18,7 @@ const question = Type.Object({
     ),
   ),
 })
-type Question = Type.Static<typeof question>
+export type Question = Type.Static<typeof question>
 type Answer = { selected: string[]; custom?: string }
 type Batch = {
   id: string

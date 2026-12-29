@@ -113,6 +113,31 @@ globalThis.fetch = async (input, options) => {
     if (tools.length === 2) calls.push(call('wait_for_answer', { id: 'q-1' }))
   }
   if (JSON.stringify(body.messages).includes('loop-probe')) calls.length = 0
+  if (names?.includes('kanban_finish')) {
+    calls.length = 0
+    if (!tools.length)
+      calls.push(call('ask_user', { questions: [{ type: 'text', question: 'Board preference?' }] }))
+    if (latest?.includes('board-answer') && tools.length === 1)
+      calls.push(call('spawn_agent', { role: 'general', prompt: 'board worker' }))
+    if (tools.length === 2) calls.push(call('wait_agent', { timeout: 5000 }))
+    if (tools.length === 3) calls.push(call('wait_agent', { timeout: 5000 }))
+    if (tools.length === 4)
+      calls.push(call('kanban_finish', { kind: 'Delivery', body: 'Board verified delivery' }))
+    const schema = body.tools.find((t) => t.function.name === 'spawn_agent').function.parameters
+    if ('model' in schema.properties) throw Error('Operator can select a model')
+    if (latest?.includes('board-failure')) {
+      calls.length = 0
+      if (!tools.length)
+        calls.push(call('spawn_agent', { role: 'reviewer', model: 'mock/test', prompt: 'fail-review' }))
+      else if (tools.length === 1) calls.push(call('wait_agent', { timeout: 5000 }))
+    }
+  }
+  if (child && latest?.includes('fail-review')) {
+    return new Response(JSON.stringify({ error: { message: 'review endpoint offline' } }), {
+      status: 400,
+      headers: { 'content-type': 'application/json' },
+    })
+  }
   const delta = calls.length
     ? { role: 'assistant', tool_calls: calls }
     : {

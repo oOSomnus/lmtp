@@ -20,7 +20,10 @@ def exercise(root):
     project.mkdir()
     (home / "agent").mkdir(parents=True)
     shutil.copy(base / "tests/models.json", home / "agent/models.json")
-    (home / "config.json").write_text(json.dumps({"compaction": "pi"}))
+    models = json.loads((home / "agent/models.json").read_text())
+    models["providers"]["mock"]["models"].append(dict(models["providers"]["mock"]["models"][0], id="review"))
+    (home / "agent/models.json").write_text(json.dumps(models))
+    (home / "config.json").write_text(json.dumps({"compaction": "pi", "subagents": {"roles": {"reviewer": {"model": "mock/review"}}}}))
     # Simulate another terminal holding Hindsight's startup lock, without a model download.
     stub = root / "python3"
     stub.write_text("#!/bin/sh\nexit 75\n")
@@ -87,6 +90,40 @@ def exercise(root):
         send("\r")
         read(11)
         assert str(messages()).count("loop-probe") == 2
+        subprocess.run(["node", "--input-type=module", "-e", """
+            import { bundle } from './dist/src/pstack.js'
+            import { mkdirSync, writeFileSync } from 'node:fs'
+            const path = bundle + '/skills/poteto-mode'
+            mkdirSync(path, {recursive:true})
+            writeFileSync(path+'/SKILL.md','Offline operator fixture')
+        """], cwd=base, env=dict(os.environ, LMTP_HOME=str(home)), check=True)
+        send("/poteto-kanban")
+        send("\r")
+        wait_for(lambda: b"POTETO KANBAN" in output)
+        for key in ("board-probe", "\r", "second line", "\x13", "\t"):
+            send(key)
+        wait_for(lambda: b"Board preference?" in output)
+        for key in ("r", "board-answer", "\r", "\r", "\x1b"):
+            send(key)
+        wait_for(lambda: b"1 unread" in output and "Board verified delivery" in (home / "requests").read_text())
+        send("/poteto-kanban")
+        send("\r")
+        send("\t")
+        wait_for(lambda: b"Board verified delivery" in output)
+        send("\x1b")
+        for key in ("/poteto-kanban", "\r", "board-failure", "\x13", "\t"):
+            send(key)
+        wait_for(lambda: b"Assistance" in output)
+        send("\x1b[A")  # A new arrival preserves the current row. Select the newest message.
+        send("\r")
+        wait_for(lambda: b"mock/review failed" in output and b"review endpoint offline" in output)
+        assert b"No automatic model switch" in output
+        send("\x1b")
+        send("\x1b")
+        wait_for(lambda: b"1 failed" in output)
+        records = [json.loads(line) for line in (home / "requests").read_text().splitlines()]
+        workers = [r for r in records if "send_message" in r["names"] and "spawn_agent" not in r["names"]]
+        assert [r["model"] for r in workers] == ["test", "test", "review"]
         assert not list(project.iterdir())
         subprocess.run(["git", "init", "-q", "-b", "main"], cwd=project, check=True)
         (home / "hindsight").mkdir(exist_ok=True)
@@ -111,7 +148,7 @@ def exercise(root):
         for key in ["\x1b[B", "\x1b[B", "\r"]:
             send(key)
         wait_for(lambda: b"starting or busy" in output and b"Back" in output, timeout=5)
-        print("Verified questions, loops, subagents, memory startup progress, cancellation and Settings status")
+        print("Verified Kanban delivery, questions, loops, subagents, memory startup progress, cancellation and Settings status")
     finally:
         proc.terminate()
         try:

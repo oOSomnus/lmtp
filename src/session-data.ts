@@ -37,6 +37,13 @@ export function records<T extends { id: string }>(table: 'questions' | 'loops') 
   }
 }
 export type Activity = {
+  board?: {
+    guard: (pi: import('@earendil-works/pi-coding-agent').ExtensionAPI, isolated: boolean) => void
+    slots: (count: number) => void
+    progress: (message: string) => void
+    fail: (role: string, model: string, error: unknown) => void
+    kickoff: string
+  }
   loop?: string
   waiting: Set<string>
   tasks?: ReturnType<typeof taskTools>

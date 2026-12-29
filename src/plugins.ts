@@ -1,3 +1,4 @@
+import { kanban } from '../extensions/kanban.js'
 import { save } from './preferences.js'
 import { chooseLogo, startupHeader } from './header.js'
 import { skillCreator } from '../extensions/skill-creator.js'
@@ -65,7 +66,10 @@ export async function plugins(cfg: Config, showStartup = true): Promise<InlineEx
     },
     'Settings, Memory',
   )
-  add('Subagents', (pi) => subagents(pi, cfg, activity, bili, (ctx) => open?.(ctx, 'Subagents')))
+  add('Subagents', (pi) => {
+    subagents(pi, cfg, activity, bili, (ctx) => open?.(ctx, 'Subagents'))
+  })
+  add('Kanban', (pi) => kanban(pi, cfg, bili))
   add('Gortex', gortex)
   if (cfg.teamKit) add('TeamKit', teamKit)
   if (cfg.skillCreator) add('Skill Creator', skillCreator)

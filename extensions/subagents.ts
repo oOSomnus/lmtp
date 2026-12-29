@@ -61,6 +61,8 @@ export function subagents(
   function notify(w: Worker, message: string) {
     if (workers.get(w.id) !== w) return
     inbox.push({ id: w.id, message })
+    if (activity.board)
+      return activity.board.progress(w.id + ' · ' + w.role + ' · ' + w.status + ' · ' + message.slice(-500))
     pi.sendMessage(
       { customType: 'lmtp-agent', content: w.id + ': ' + message, display: true },
       { deliverAs: 'followUp', triggerTurn: true },
@@ -92,10 +94,13 @@ export function subagents(
     if (workers.get(w.id) !== w) return
     w.output = w.output.slice(-12000)
     persist(w)
+    if (w.status === 'failed' && activity.board)
+      return activity.board.fail(w.id + ' · ' + w.role, w.model, w.output)
     notify(w, w.output)
   }
   async function close(w: Worker) {
     workers.delete(w.id)
+    activity.board?.slots(workers.size)
     for (let i = inbox.length - 1; i >= 0; i--) if (inbox[i].id === w.id) inbox.splice(i, 1)
     if (w.status === 'running' || w.status === 'starting') w.status = 'interrupted'
     w.pid = undefined
@@ -146,9 +151,23 @@ export function subagents(
       throw Error('Invalid isolation for ' + role)
     if (p.base_ref && isolation !== 'worktree') throw Error('base_ref requires worktree')
     const readonly = isolation === 'readonly'
-    const m = model(ctx, p.model ?? profile.model ?? cfg.subagents.model)
-    const auth = await ctx.modelRegistry.getApiKeyAndHeaders(m)
-    if (!auth.ok) throw Error(auth.error)
+    // Kanban also re-resolves saved assignments. Their previous model is history, not an override.
+    const selected = activity.board
+      ? profile.model || cfg.subagents.model
+      : (p.model ?? profile.model ?? cfg.subagents.model)
+    let m: ReturnType<typeof model>
+    try {
+      m = model(ctx, selected)
+      const auth = await ctx.modelRegistry.getApiKeyAndHeaders(m)
+      if (!auth.ok) throw Error(auth.error)
+    } catch (error) {
+      activity.board?.fail(
+        role,
+        selected || (ctx.model ? ctx.model.provider + '/' + ctx.model.id : 'inherit'),
+        error,
+      )
+      throw error
+    }
     const requested = p.effort ?? profile.effort ?? cfg.subagents.effort
     const allowed = getSupportedThinkingLevels(m)
     const effort = requested === 'inherit' ? pi.getThinkingLevel() : requested
@@ -176,9 +195,16 @@ export function subagents(
       output: '',
       pid: process.pid,
     }
-    persist(w, true)
+    activity.board?.slots(workers.size + 1)
+    try {
+      persist(w, true)
+    } catch (e) {
+      activity.board?.slots(workers.size)
+      throw e
+    }
     workers.set(id, w)
     try {
+      activity.board?.progress(id + ' · ' + role + ' · ' + w.model + ' · ' + isolation)
       if (isolation === 'worktree') {
         if (!prior) w.tree = createTree(ctx.cwd, p.base_ref)
         if (!w.tree) throw Error('Worktree already removed')
@@ -194,6 +220,7 @@ export function subagents(
       const warning = w.tree?.excluded ? ' Local uncommitted changes were excluded.' : ''
       const extensions: ExtensionFactory[] = [
         (child) => {
+          activity.board?.guard(child, !!w.tree)
           if (w.tree && repo(w.cwd)?.branch.startsWith(':worktree/')) memory(child, cfg, 'tree')
           child.on('before_agent_start', (e) => ({
             systemPrompt:
@@ -272,7 +299,7 @@ export function subagents(
         session.dispose()
         throw Error('Parent closed')
       }
-      launch(w, p.prompt)
+      launch(w, (activity.board?.kickoff ?? '') + p.prompt)
       return result(
         id + warning + (level !== effort ? ' Inherited effort unavailable. Using ' + level + '.' : ''),
       )
@@ -280,6 +307,7 @@ export function subagents(
       if (workers.get(id) === w) {
         w.status = 'failed'
         w.output = String(e)
+        activity.board?.fail(id + ' · ' + role, w.model, e)
         await close(w)
       }
       throw e
@@ -288,7 +316,9 @@ export function subagents(
   pi.registerTool({
     name: 'list_roles',
     label: 'Agent roles',
-    description: 'List effective role defaults and available model IDs for delegation.',
+    description: activity.board
+      ? 'List user-configured role defaults. Models are fixed.'
+      : 'List effective role defaults and available model IDs for delegation.',
     parameters: Type.Object({}),
     async execute(_, p, s, u, ctx) {
       return result(
@@ -299,7 +329,9 @@ export function subagents(
             effort: r.effort || cfg.subagents.effort,
             isolation: r.isolation || cfg.subagents.isolation,
           })),
-          models: ctx.modelRegistry.getAvailable().map((m) => m.provider + '/' + m.id),
+          models: activity.board
+            ? undefined
+            : ctx.modelRegistry.getAvailable().map((m) => m.provider + '/' + m.id),
         }),
       )
     },
@@ -307,10 +339,11 @@ export function subagents(
   pi.registerTool({
     name: 'spawn_agent',
     label: 'Spawn agent',
-    description:
-      'Delegate to general, worker, architect, reviewer, researcher, verifier or custom role. Optional provider/model, effort, task_id. Isolation shared, readonly (no shell), or worktree (committed HEAD or base_ref only).',
+    description: activity.board
+      ? 'Delegate by role and task_id. Model selection is controlled by user settings.'
+      : 'Delegate to general, worker, architect, reviewer, researcher, verifier or custom role. Optional provider/model, effort, task_id. Isolation shared, readonly (no shell), or worktree (committed HEAD or base_ref only).',
     promptSnippet: 'Delegate independent work to agents.',
-    parameters: spawnParams,
+    parameters: activity.board ? Type.Omit(spawnParams, ['model']) : spawnParams,
     async execute(_, p, s, u, ctx) {
       return start(ctx, p, s)
     },
@@ -503,4 +536,5 @@ export function subagents(
       return result('Closed')
     },
   })
+  return () => [...workers.values()].some((w) => ['running', 'starting'].includes(w.status))
 }

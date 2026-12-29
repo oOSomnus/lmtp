@@ -743,7 +743,7 @@ test('named built-ins show once on interactive startup and respect quiet mode', 
       messages,
       show
         ? [
-            '[Extensions]\n WebSearch, AskUser, Loop, Settings, Memory, Subagents, Gortex, TeamKit, Skill Creator, pstack, Context',
+            '[Extensions]\n WebSearch, AskUser, Loop, Settings, Memory, Subagents, Kanban, Gortex, TeamKit, Skill Creator, pstack, Context',
           ]
         : [],
     )
@@ -1762,4 +1762,80 @@ test('Git events inherit automatically, merge only new segments and ignore faile
   assert.throws(() => git('merge', 'missing-test-ref'))
   assert.equal(await afterGit(main, failed), undefined)
   git('branch', '-d', 'auto-fast')
+})
+
+test('Kanban claims, limits, stale answers and persistent threads', async () => {
+  const { Board } = await import('../dist/src/kanban.js')
+  const folder = mkdtempSync(join(tmp, 'board-'))
+  const a = new Board(folder),
+    b = new Board(folder)
+  try {
+    assert.throws(() => a.send('  '))
+    const jobs = ['one', 'two', 'three', 'four'].map((s) => a.send(s))
+    const [one, two, three, four] = jobs.map((j) => j.id)
+    const job = a.claim(one)
+    assert.ok(job)
+    assert.equal(b.claim(one), undefined)
+    const second = b.claim(two)
+    a.claim(three)
+    assert.equal(b.claim(four), undefined)
+    a.write(one)
+    assert.throws(() => b.write(two), /busy/)
+    a.update(one, { slots: 2 }, undefined, 2)
+    assert.throws(() => b.update(two, { slots: 1 }, undefined, 2), /limit/)
+    a.finish(job, 'Waiting reply', { kind: 'Question', body: 'Choose' })
+    a.finish(job, 'Waiting reply', { kind: 'Question', body: 'Duplicate' })
+    assert.equal(b.unread(), 1)
+    b.write(two)
+    const revision = b.get(one).revision
+    b.reply(one, 'answer', revision)
+    assert.throws(() => a.reply(one, 'again', revision), /changed/)
+    assert.equal(a.unread(), 0)
+    const resumed = a.claim(one)
+    a.finish(job, 'Completed', { kind: 'Delivery', body: 'old run' })
+    assert.equal(a.get(one).owner, resumed.owner)
+    b.reply(one, 'supplement', resumed.revision)
+    a.finish(resumed, 'Completed', { kind: 'Delivery', body: 'stale' })
+    assert.equal(a.get(one).status, 'Queued')
+    const next = b.claim(one)
+    b.finish(next, 'Completed', { kind: 'Delivery', body: 'final' })
+    assert.deepEqual(
+      a.mail(one).map((m) => m.body),
+      ['final', 'supplement', 'answer', 'Choose'],
+    )
+    assert.equal(a.mail().length, 2)
+    a.cancel(two)
+    b.finish(second, 'Completed', { kind: 'Delivery', body: 'cancelled' })
+    assert.equal(a.get(two).status, 'Cancelled')
+    assert.equal(a.unread(), 1)
+  } finally {
+    a.db.close()
+    b.db.close()
+  }
+})
+test('Kanban resumes only on the original branch after pause or dead owner', async () => {
+  const { Board } = await import('../dist/src/kanban.js')
+  const folder = mkdtempSync(join(tmp, 'branches-'))
+  const run = (...args) => execFileSync('git', args, { cwd: folder, stdio: 'ignore' })
+  run('init', '-q', '-b', 'main')
+  const a = new Board(folder)
+  const id = a.send('recover').id
+  a.finish(a.claim(id), 'Paused')
+  run('symbolic-ref', 'HEAD', 'refs/heads/other')
+  assert.equal(a.claim(id), undefined)
+  run('symbolic-ref', 'HEAD', 'refs/heads/main')
+  a.owner = '2147483647-dead'
+  a.claim(id)
+  a.write(id)
+  a.db.close()
+  const b = new Board(folder)
+  try {
+    assert.equal(b.get(id).status, 'Paused')
+    assert.equal(b.get(id).writer, undefined)
+    assert.ok(b.claim(id))
+    run('symbolic-ref', 'HEAD', 'refs/heads/other')
+    assert.throws(() => b.write(id), /branch/)
+  } finally {
+    b.db.close()
+  }
 })

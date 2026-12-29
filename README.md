@@ -38,6 +38,16 @@ ln -s "$PWD/dist/src/cli.js" "$HOME/.local/bin/lmtp"
 - **[pstack](docs/settings.md#pstack)** is enabled by default. Try `/poteto-mode <task>` or `/poteto-help`. The first command downloads the plugin.
 - **Memory** is off. To try it, follow the [branch memory guide](docs/memory.md) in a Git repository on a named branch.
 
+## Poteto Kanban
+
+Open `/poteto-kanban` in the terminal. In **Send**, paste a request, use Enter for new lines and Ctrl+S to send. Esc focuses the sent list. Use ↑↓ and Enter for details, `n` to compose, `r` to add instructions, `c` to cancel or `t` to retry a failed or cancelled request.
+
+Tab switches to **Inbox**. Only questions, requests for assistance and reviewed deliveries appear there. Press `r` to answer a form or write a reply. Replying to a delivery continues the same thread. Esc backs out. Work continues while the board is closed. After exiting LMTP, reopen the board in the original directory and branch to resume.
+
+Keep pstack and Subagents enabled. The first task may download pstack. Each request uses a separate operator session with the selected model, configured skills, compression and optional branch memory. Up to three operators share the board's worker limit per repository. Background work can edit files, run commands and incur model charges. Cancellation does not undo completed actions. Local history lives under `$LMTP_HOME/kanban`.
+
+Kanban workers use the role model you configured, then the Subagents default, then the operator model if neither is set. The operator cannot override this choice. A failed worker stops the job and sends an Assistance message with the model and error. Check the cause and press `t` in the details to retry. Kanban never switches providers or models on failure.
+
 ## Documentation
 
 - [Models, tools, data storage and troubleshooting](docs/settings.md)
