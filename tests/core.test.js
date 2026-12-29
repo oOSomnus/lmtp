@@ -1839,3 +1839,17 @@ test('Kanban resumes only on the original branch after pause or dead owner', asy
     b.db.close()
   }
 })
+
+test('Bili fallback diagnostics stay out of the terminal editor', async () => {
+  const { routeBiliDiagnostics } = await import('../dist/src/terminal.js')
+  const file = join(tmp, 'diagnostics.log')
+  const output = []
+  const report = routeBiliDiagnostics(file, (...args) => output.push(args))
+  const legacy = 'bili-plugin: legacy id lane bail — sid=test — anthropic lane walker bail'
+  const envelope = 'bili-plugin: envelope bail — branch/wire pairing not provable'
+  report(legacy)
+  report(envelope)
+  report('bili-plugin: failed', 42)
+  assert.equal(readFileSync(file, 'utf8'), legacy + '\n' + envelope + '\n')
+  assert.deepEqual(output, [['bili-plugin: failed', 42]])
+})

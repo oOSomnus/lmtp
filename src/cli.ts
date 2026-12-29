@@ -88,4 +88,20 @@ if (cfg.pstack || cfg.skillCreator || cfg.teamKit) {
   if (cfg.pstack || cfg.skillCreator) flags.push('--skill', join(state, 'skills'))
 }
 const command = ['install', 'remove', 'update', 'list', 'config', 'self-update'].includes(args[0])
-await main(command ? args : [...flags, ...args], { extensionFactories: factories })
+const report = console.error
+if (
+  cfg.compaction === 'billion' &&
+  process.stdin.isTTY &&
+  process.stdout.isTTY &&
+  process.stderr.isTTY &&
+  !command &&
+  !args.some((arg) => ['-p', '--print', '--mode'].includes(arg))
+) {
+  const { routeBiliDiagnostics } = await import('./terminal.js')
+  console.error = routeBiliDiagnostics(join(dir('bili'), 'diagnostics.log'), report)
+}
+try {
+  await main(command ? args : [...flags, ...args], { extensionFactories: factories })
+} finally {
+  console.error = report
+}
