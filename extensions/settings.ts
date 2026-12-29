@@ -1,3 +1,4 @@
+import { label, status } from './context.js'
 import { roles, modes } from '../src/roles.js'
 import { SettingsManager, type ExtensionAPI, type ExtensionContext } from '@earendil-works/pi-coding-agent'
 import { dir, type Config } from '../src/home.js'
@@ -28,7 +29,8 @@ export function settingsExtension(
   cfg: Config,
   command: NonNullable<ReturnType<typeof memory>>,
 ) {
-  const running = cfg.compaction === 'billion' ? 'Bili ' + cfg.compressionPercent + '%' : 'pi'
+  const running = { ...cfg }
+
   let detach: (() => void) | undefined
   let available: string[] = []
   function sync() {
@@ -50,6 +52,7 @@ export function settingsExtension(
   })
   pi.on('session_shutdown', () => detach?.())
   pi.registerCommand('lmtp-settings', { description: 'Configure lmtp', handler: (_, ctx) => open(ctx) })
+  return open
   async function open(ctx: ExtensionContext, initial?: Group) {
     const { ui } = ctx
     if (ctx.mode !== 'tui' || !ctx.hasUI) {
@@ -252,6 +255,7 @@ export function settingsExtension(
               'Status',
               'Promote branch',
               'Clear branch…',
+              'Manage repository memory',
             ]
         const n = await menu(ui, group + ' · ' + (r?.branch || 'Requires a named Git branch'), rows)
         if (n < 0) return false
@@ -266,21 +270,54 @@ export function settingsExtension(
         if (repo(ctx.cwd)?.local !== r.local) throw Error()
         const args = dream
           ? [prefs.auto ? 'off' : 'on', '', 'global', 'status']
-          : [prefs.enabled ? 'off' : 'on', '', 'status', 'promote', 'clear']
-        ui.notify(await command(ctx, dream ? 'dream' : 'memory', args[n]))
+          : [prefs.enabled ? 'off' : 'on', '', 'status', 'promote', 'clear', 'manage']
+        try {
+          const result = await command(ctx, dream ? 'dream' : 'memory', args[n])
+          if (args[n] === 'status') await ui.select(result, ['Back'])
+          else ui.notify(result)
+        } catch (e) {
+          await ui.select(String(e), ['Back'])
+        }
         break
       }
       case 'Context Compression': {
-        const n = await menu(ui, 'Running · ' + running + ' · changes require restart', [
+        const { default: fallback, models } = cfg.compression
+        const keys = Object.keys(models).sort()
+        const n = await menu(ui, 'Running · ' + status(running, main) + ' · changes require restart', [
           'Bili · ' + on(cfg.compaction === 'billion'),
-          'Context threshold · ' + cfg.compressionPercent + '%',
+          'Default threshold · ' + label(fallback),
+          '＋ Add model override',
+          ...keys.map((k) => k + ' · ' + label(models[k])),
         ])
         if (n < 0) return false
-        if (n === 0) save(cfg, { compaction: cfg.compaction === 'billion' ? 'pi' : 'billion' })
-        else {
-          const v = await field(ui, 'Context threshold % (1–90)', String(cfg.compressionPercent))
-          if (v !== undefined) save(cfg, { compressionPercent: numberIn(v, 1, 90) })
+        if (!n) {
+          save(cfg, { compaction: cfg.compaction === 'billion' ? 'pi' : 'billion' })
+          break
         }
+        const key = n === 1 ? '' : n === 2 ? await selectModel(ctx, main) : keys[n - 3]
+        if (key === undefined) break
+        const current = models[key] ?? fallback
+        const type = await ui.select(key || 'Default threshold', [
+          'Percent',
+          'Tokens',
+          ...(models[key] ? ['Restore default'] : []),
+        ])
+        if (!type) break
+        const next = { ...cfg.compression, models: { ...models } }
+        if (type === 'Restore default') delete next.models[key]
+        else {
+          const unit = type === 'Percent' ? 'percent' : 'tokens'
+          const v = await field(
+            ui,
+            unit === 'percent' ? 'Threshold % (1–90)' : 'Threshold in tokens',
+            unit === current.type ? String(current.value) : '',
+          )
+          if (v === undefined) break
+          const value = numberIn(v, 1, unit === 'percent' ? 90 : Number.MAX_SAFE_INTEGER)
+          if (key) next.models[key] = { type: unit, value }
+          else next.default = { type: unit, value }
+        }
+        save(cfg, { compression: next })
         break
       }
       case 'AskUser':

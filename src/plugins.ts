@@ -14,6 +14,14 @@ import { compression, context } from '../extensions/context.js'
 import { subagents } from '../extensions/subagents.js'
 
 export async function plugins(cfg: Config, showStartup = true): Promise<InlineExtension[]> {
+  let bili: ExtensionFactory | undefined
+  try {
+    bili = await compression(cfg)
+  } catch (error) {
+    cfg.compaction = 'pi'
+    console.error('Bili unavailable. Using pi compaction.', error)
+  }
+  let open: ReturnType<typeof settingsExtension> | undefined
   const factories: InlineExtension[] = []
   const loaded = new Set<string>()
   function add(name: string, factory: ExtensionFactory, label = name) {
@@ -34,7 +42,7 @@ export async function plugins(cfg: Config, showStartup = true): Promise<InlineEx
   add(
     'Settings',
     (pi) => {
-      settingsExtension(pi, cfg, memory(pi, cfg)!)
+      open = settingsExtension(pi, cfg, memory(pi, cfg)!)
       pi.on('session_start', (event, ctx) => {
         if (showStartup && event.reason === 'startup' && ctx.mode === 'tui' && ctx.hasUI)
           ctx.ui.notify('[Extensions]\n ' + [...loaded].join(', '))
@@ -42,18 +50,12 @@ export async function plugins(cfg: Config, showStartup = true): Promise<InlineEx
     },
     'Settings, Memory',
   )
-  add('Subagents', (pi) => subagents(pi, cfg, activity))
+  add('Subagents', (pi) => subagents(pi, cfg, activity, bili, (ctx) => open?.(ctx, 'Subagents')))
   add('Gortex', gortex)
   if (cfg.teamKit) add('TeamKit', teamKit)
   if (cfg.skillCreator) add('Skill Creator', skillCreator)
   if (cfg.pstack) add('pstack', pstack)
-  try {
-    const bili = await compression(cfg)
-    if (bili) add('BillionContext', bili)
-  } catch {
-    cfg.compaction = 'pi'
-    console.error('Bili unavailable. Using pi compaction.')
-  }
+  if (bili) add('BillionContext', bili)
   add('Context', context(cfg))
   return factories
 }

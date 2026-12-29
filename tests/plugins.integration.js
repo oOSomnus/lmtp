@@ -35,7 +35,7 @@ try {
   mkdirSync(join(home, 'agent'), { recursive: true })
   cpSync('tests/models.json', join(home, 'agent/models.json'))
   function send(input, config) {
-    writeFileSync(join(home, 'config.json'), JSON.stringify(config))
+    writeFileSync(join(home, 'config.json'), JSON.stringify({ compaction: 'pi', ...config }))
     writeFileSync(join(home, 'requests'), '')
     execFileSync(
       process.execPath,

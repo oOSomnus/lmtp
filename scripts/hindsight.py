@@ -19,7 +19,7 @@ os.set_inheritable(lock.fileno(), False)
 try:
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
 except BlockingIOError:
-    raise SystemExit(0)
+    raise SystemExit(75)  # Another terminal owns the host lock.
 
 version = "1.4.1"
 python = root / "venv/bin/python"
@@ -55,6 +55,8 @@ os.environ.update({
     "HINDSIGHT_API_LLM_MODEL": llm["model"],
     "HINDSIGHT_API_LLM_BASE_URL": llm_url.rstrip("/"),
     "HINDSIGHT_API_LLM_API_KEY": llm_key or "local",
+    # Initial local model downloads can take longer than the five-minute default.
+    "HINDSIGHT_API_MODEL_INIT_TIMEOUT": "3600" if cfg["embeddings"]["provider"] == "local" or cfg["reranker"]["provider"] == "local" else "300",
     "HINDSIGHT_API_EMBEDDINGS_PROVIDER": "onnx",
     "HINDSIGHT_API_RERANKER_PROVIDER": "onnx",
     "HINDSIGHT_API_ENABLE_AUTO_CONSOLIDATION": "false",
@@ -105,7 +107,7 @@ async def guarded(scope, receive, send):
         if not busy:
             server.should_exit = True
         response = JSONResponse({}, status_code=409 if busy else 200)
-    elif path.startswith("/v1/default/banks/"):
+    elif path.startswith("/v1/default/banks/") or (path == "/v1/default/banks" and scope["method"] == "GET"):
         busy += 1
         try:
             return await app(scope, receive, send)

@@ -3,6 +3,7 @@ import { join, basename } from 'node:path'
 import { Bank, settings, type Entry, hash } from './hindsight.js'
 import { atomic, evidence, git, safeText, type Repo } from './repository.js'
 import { memoryCompletion } from './memory-model.js'
+import type { ModelSession } from './common.js'
 import { dir } from './home.js'
 import { fetch } from 'undici'
 
@@ -10,6 +11,7 @@ export async function judge(
   system: string,
   input: unknown,
   connection: Pick<ReturnType<typeof settings>, 'cfg' | 'apiKey'> = settings(),
+  ctx?: ModelSession,
 ) {
   const { cfg, apiKey } = connection
   const request = {
@@ -36,11 +38,14 @@ export async function judge(
   }
   const body =
     cfg.llm.provider === 'pi'
-      ? await memoryCompletion(dir('agent'), cfg.llm.model, cfg.llm.effort, request)
+      ? await memoryCompletion(ctx ?? dir('agent'), cfg.llm.model, cfg.llm.effort, request)
       : await legacyCompletion()
   const obj = JSON.parse(body.choices[0].message.content)
   if (!Array.isArray(obj.items)) throw Error('Invalid model response')
   return obj.items as { index: number; text?: string; accept?: boolean; score?: number; reason?: string }[]
+}
+export function reviewer(ctx: ModelSession) {
+  return (system: string, input: unknown) => judge(system, input, settings(), ctx)
 }
 type Batch = { head: string; source: string[]; entries: Entry[] }
 export function audit(r: Repo, event: unknown) {
@@ -118,10 +123,10 @@ export async function promote(r: Repo, local: Bank, global: Bank, valid: () => b
     const state: { done: string[]; pending?: Batch } = existsSync(file)
       ? JSON.parse(readFileSync(file, 'utf8'))
       : { done: [] }
-    const head = git(r.cwd, 'rev-parse', '--verify', 'HEAD')
+    const head = git(r.cwd, 'rev-parse', '--verify', 'refs/heads/' + r.branch)
     if (!head) throw Error('Commit changes before promotion')
     const check = () => {
-      if (!valid() || git(r.cwd, 'rev-parse', '--verify', 'HEAD') !== head)
+      if (!valid() || git(r.cwd, 'rev-parse', '--verify', 'refs/heads/' + r.branch) !== head)
         throw Error('Branch changed or memory disabled')
     }
     if (!state.pending) {

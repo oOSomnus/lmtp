@@ -31,7 +31,9 @@
 
 ## 子代理与代码索引
 
-**Subagents** 默认提供 4 个名额，可设置为 1–64。子代理默认继承主模型，切换子代理模型会将推理等级重置为 **inherit**。子代理能编辑相同的文件，分派任务时请避免重叠。关闭创建功能后，已有子代理仍可使用。
+用 `/subagents` 查看当前会话的子代理、任务、模型、压缩阈值和进度，向代理发送消息或关闭代理。选择 **Defaults and role overrides** 管理默认值和角色。子代理不自动召回记忆，也没有仓库记忆工具。需要保留的信息可通过消息交给主代理。
+
+**Subagents** 默认提供 8 个名额，可设置为 1–64。子代理默认继承主模型，切换子代理模型会将推理等级重置为 **inherit**。子代理能编辑相同的文件，分派任务时请避免重叠。关闭创建功能后，已有子代理仍可使用。
 
 主代理使用 `spawn_agent`、`send_message`、`list_agents`、`wait_agent` 和 `close_agent` 管理任务。请让主代理关闭已完成的子代理以释放名额。子代理不能继续创建子代理。
 
@@ -92,9 +94,18 @@
 
 ## 上下文压缩
 
-使用 `/context status` 查看当前模式，使用 `/context billion` 启用 [billion-context](https://github.com/ranxianglei/billion-context)，或用 `/context pi` 恢复默认模式。重启 lmtp 后生效。
+默认使用 [Bili](https://github.com/ranxianglei/billion-context)。用 `/context status` 查看当前模型、引擎、阈值和来源。`/context pi` 和 `/context billion` 切换引擎。设置更改需重启，插件加载失败时回退 Pi。
 
-**Context Compression** 下的 Bili 阈值决定何时提示压缩，范围为 1–90%，默认 30%。实际用量可能超过阈值。启用 Bili 后，lmtp 启动时会按设置生成 `bili/billion-context.json`。插件加载失败时，本次会话使用 Pi。
+在 **Settings → Context Compression** 中修改默认阈值，或选择 **Add model override** 给指定模型设置百分比（1–90%，默认 30%）或固定 token 数（正整数）。选择 **Restore default** 恢复继承。主代理与子代理均按各自的模型匹配。旧配置中的 `compressionPercent` 会自动读取。以下配置让指定模型在 20 万 token 时触发压缩提醒。实际用量可能超过阈值，供应商的窗口限制仍然有效。
+
+```json
+{
+  "compression": {
+    "default": { "type": "percent", "value": 30 },
+    "models": { "provider/model-id": { "type": "tokens", "value": 200000 } }
+  }
+}
+```
 
 ## 数据与凭据
 

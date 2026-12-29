@@ -1,10 +1,19 @@
 import { createHash, createHmac, randomBytes } from 'node:crypto'
-import { closeSync, existsSync, openSync, readFileSync, writeFileSync, chmodSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import {
+  globSync,
+  statSync,
+  closeSync,
+  existsSync,
+  openSync,
+  readFileSync,
+  writeFileSync,
+  chmodSync,
+} from 'node:fs'
+import { basename, dirname, join, resolve } from 'node:path'
 import { spawn } from 'node:child_process'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { Agent, fetch } from 'undici'
-import { dir, json } from './home.js'
+import { dir, json, root } from './home.js'
 
 const direct = new Agent({ connect: { timeout: 1500 } })
 const hostScript = resolve(import.meta.dirname, '../../scripts/hindsight.py')
@@ -85,6 +94,23 @@ export class LocalService {
     return (await res.json()) as T
   }
 }
+// Read only cache metadata. Never show provider logs or credentials in the TUI.
+export function downloadProgress(home = join(root, 'hindsight')) {
+  try {
+    return globSync(join(home, 'models/hub/models--*/blobs/*.incomplete'))
+      .flatMap((path) => {
+        const size = statSync(path, { throwIfNoEntry: false })?.size
+        if (!size) return []
+        const model = basename(dirname(dirname(path)))
+          .split('--')
+          .at(-1)
+        return [model + ' · ' + (size / 1048576).toFixed(1) + ' MiB downloaded']
+      })
+      .join(' · ')
+  } catch {
+    return ''
+  }
+}
 let startup: Promise<LocalService> | undefined
 export function service() {
   return (startup ??= launch().finally(() => {
@@ -114,6 +140,7 @@ async function launch() {
     .update(shared ? readFileSync(resolve(import.meta.dirname, 'network.js')) : '')
     .update(shared ? readFileSync(bridge) : '')
     .update(shared ? readFileSync(resolve(import.meta.dirname, 'memory-model.js')) : '')
+    .update(shared ? readFileSync(resolve(import.meta.dirname, 'common.js')) : '')
     .digest('hex')
   const env = serviceEnvironment(revision)
   if (shared) {
@@ -150,29 +177,45 @@ async function launch() {
   const ready = await probe()
   if (ready) return ready
   const log = join(dir('hindsight', 'logs'), 'server.log')
-  const fd = openSync(log, 'a', 0o600)
-  const proc = spawn('python3', ['-I', hostScript], {
-    cwd: home,
-    env,
-    detached: true,
-    stdio: ['ignore', fd, fd],
-  })
-  closeSync(fd)
+  function startHost() {
+    const fd = openSync(log, 'a', 0o600)
+    try {
+      const proc = spawn('python3', ['-I', hostScript], {
+        cwd: home,
+        env,
+        detached: true,
+        stdio: ['ignore', fd, fd],
+      })
+      proc.on('error', () => {
+        failed = true
+      })
+      proc.unref()
+      return proc
+    } finally {
+      closeSync(fd)
+    }
+  }
   let failed = false
-  proc.on('error', () => {
-    failed = true
-  })
-  proc.unref()
-  for (let i = 0; i < 1800 && !failed; i++) {
+  let proc = startHost()
+  // Another terminal can own the startup lock before its server accepts requests.
+  // If that host exits during initialization, retry acquiring the lock.
+  const deadline = Date.now() + 75 * 60_000
+  let retryAt = Date.now() + 10000
+  while (!failed && Date.now() < deadline) {
     await sleep(500)
     const api = await probe()
     if (api) return api
-    if (proc.exitCode !== null && proc.exitCode !== 0) break
+    if (proc.signalCode || (proc.exitCode !== null && proc.exitCode !== 75)) break
+    if (proc.exitCode === 75 && Date.now() >= retryAt) {
+      proc = startHost()
+      retryAt = Date.now() + 10000
+    }
   }
   throw Error('Hindsight startup failed. See ' + log)
 }
 export type Hit = { id: string; text: string; document_id?: string; type?: string }
 export type Entry = { text: string; file: string; head: string; branch: string; source: string }
+type DocumentRow = { id: string; updated_at?: string; document_metadata?: Partial<Entry> }
 export class Bank {
   constructor(
     readonly api: LocalService,
@@ -231,14 +274,19 @@ export class Bank {
     return data.operations.map(({ id, status, operation_type }) => ({ id, status, operation_type }))
   }
   async ids() {
-    const ids: string[] = []
+    return (await this.documents()).map((d) => d.id)
+  }
+  async documents() {
+    const docs: DocumentRow[] = []
     for (;;) {
-      const page = await this.call<{ items: { id: string }[] }>('/documents?limit=100&offset=' + ids.length)
-      ids.push(...page.items.map((x) => x.id))
-      if (page.items.length < 100) return ids
+      const page = await this.call<{ items: DocumentRow[] }>('/documents?limit=100&offset=' + docs.length)
+      docs.push(...page.items)
+      if (page.items.length < 100) return docs
     }
   }
   async document(id: string) {
-    return this.call<{ original_text: string; document_metadata: Omit<Entry, 'text'> }>('/documents/' + id)
+    return this.call<{ original_text: string; document_metadata: Omit<Entry, 'text'> }>(
+      '/documents/' + encodeURIComponent(id),
+    )
   }
 }

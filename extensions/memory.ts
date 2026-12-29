@@ -1,14 +1,116 @@
+import { CancellableLoader } from '@earendil-works/pi-tui'
 import { Type } from 'typebox'
 import { existsSync } from 'node:fs'
 
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent'
+import { inventory, rememberBranch, forgetBranch, manageMemory } from '../src/memory-manager.js'
 import { configureMemory } from '../src/memory-settings.js'
 import { result } from '../src/common.js'
 import type { Config } from '../src/home.js'
-import { configuredLLM, Bank, service, settings, type Hit } from '../src/hindsight.js'
+import { downloadProgress, configuredLLM, Bank, service, settings, type Hit } from '../src/hindsight.js'
 import { repo, preferences, git, safeText, type Repo } from '../src/repository.js'
-import { clearBranch, promote, audit, history } from '../src/promotion.js'
+import { clearBranch, promote, audit, history, reviewer } from '../src/promotion.js'
 export { repo, git } from '../src/repository.js'
+
+async function waitForMemory<T>(ctx: ExtensionContext, title: string, work: () => Promise<T>) {
+  if (!ctx.hasUI || ctx.mode !== 'tui') return work()
+  const result = await ctx.ui.custom<{ value: T } | { error: unknown } | undefined>((tui, theme, _, done) => {
+    const start = Date.now()
+    const message = () =>
+      [
+        title,
+        Math.floor((Date.now() - start) / 1000) + 's',
+        downloadProgress(),
+        'Esc back · startup continues in background',
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    const loader = new CancellableLoader(
+      tui,
+      (s) => theme.fg('accent', s),
+      (s) => theme.fg('muted', s),
+      message(),
+    )
+    const timer = setInterval(() => loader.setMessage(message()), 1000)
+    let closed = false
+    const finish = (out?: { value: T } | { error: unknown }) => {
+      if (closed) return
+      closed = true
+      clearInterval(timer)
+      loader.dispose()
+      done(out)
+    }
+    loader.onAbort = () => finish()
+    Promise.resolve()
+      .then(work)
+      .then(
+        (value) => finish({ value }),
+        (error) => finish({ error }),
+      )
+    return loader
+  })
+  if (result && 'error' in result) throw result.error
+  return result?.value
+}
+
+async function statusReport(r: Repo, cfg: Config, dream: boolean, interactive: boolean) {
+  const prefs = preferences(r, cfg)
+  const { cfg: hs } = settings()
+  const lines = [
+    r.branch + ' · Memory ' + (prefs.enabled ? 'on' : 'off') + ' · auto dream ' + (prefs.auto ? 'on' : 'off'),
+    'Model · ' + (hs.llm.model || 'not configured'),
+    'Embeddings · ' + hs.embeddings.provider + ' · Reranker · ' + hs.reranker.provider,
+  ]
+  if (!configuredLLM(hs.llm)) return [...lines, 'Configure Hindsight via /settings → Memory'].join('\n')
+  if (!prefs.enabled) return [...lines, 'Memory disabled. Use /memory on'].join('\n')
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const check = async () => {
+    const api = await service()
+    const read = async (id: string) => {
+      const bank = new Bank(api, id)
+      try {
+        return dream ? await bank.operations() : (await bank.ids()).length
+      } catch (e) {
+        if (e instanceof Error && e.message.startsWith('Hindsight HTTP 404 ')) return dream ? [] : 0
+        throw e
+      }
+    }
+    const [branch, global] = await Promise.all([read(r.local), read(r.global)])
+    if (interactive) {
+      const summary = (value: typeof branch) =>
+        typeof value === 'number'
+          ? value + ' documents'
+          : value.map((op) => op.operation_type + ' ' + op.status).join(', ') || 'No recent operations'
+      return ['Hindsight · ready', 'Branch · ' + summary(branch), 'Shared · ' + summary(global)].join('\n')
+    }
+    return JSON.stringify({
+      branch: r.local,
+      global: r.global,
+      service: 'ready',
+      [dream ? 'operations' : 'documents']: { branch, global },
+    })
+  }
+  try {
+    const ready = await Promise.race([
+      check(),
+      new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), 1500)
+      }),
+    ])
+    if (ready) lines.push(ready)
+    else
+      lines.push(
+        'Hindsight · starting or busy',
+        downloadProgress(),
+        'First use downloads local models. Open /memory to follow progress.',
+      )
+  } catch (error) {
+    lines.push(String(error))
+  } finally {
+    clearTimeout(timer)
+  }
+  return lines.filter(Boolean).join('\n')
+}
 
 const configured = new Map<string, Promise<void>>()
 async function banks(r: Repo, cfg: Config) {
@@ -23,7 +125,7 @@ async function banks(r: Repo, cfg: Config) {
     configured.set(
       key,
       Promise.all([local.configure(auto), global.configure(false)])
-        .then(() => {})
+        .then(() => rememberBranch(r))
         .catch((e) => {
           configured.delete(key)
           throw e
@@ -71,6 +173,7 @@ async function legacy(r: Repo, bank: Bank, valid: () => boolean) {
         head: git(r.cwd, 'rev-parse', '--verify', 'HEAD'),
       })
     }
+    rememberBranch(r)
     audit(r, { imported: rows.length })
     return 'Imported ' + rows.length + ' legacy notes'
   } finally {
@@ -78,6 +181,7 @@ async function legacy(r: Repo, bank: Bank, valid: () => boolean) {
   }
 }
 export function memory(pi: ExtensionAPI, cfg: Config, child = false) {
+  if (child) return
   let start: string | undefined
   const tools = ['memory_save', 'memory_search', 'memory_reflect']
   let available: string[] = []
@@ -130,7 +234,7 @@ export function memory(pi: ExtensionAPI, cfg: Config, child = false) {
           JSON.stringify(notes).slice(0, 8000),
       }
     } catch (err) {
-      if (!warned && !child) {
+      if (!warned) {
         ctx.ui.notify(String(err), 'warning')
         warned = true
       }
@@ -150,6 +254,7 @@ export function memory(pi: ExtensionAPI, cfg: Config, child = false) {
         branch: r.branch,
         source: ctx.sessionManager.getSessionId(),
       })
+      rememberBranch(r)
       return result('Saved branch document ' + id)
     },
   })
@@ -180,13 +285,35 @@ export function memory(pi: ExtensionAPI, cfg: Config, child = false) {
       return result(JSON.stringify({ branch, global: shared }))
     },
   })
-  if (child) return
   async function command(ctx: ExtensionContext, kind: string, args: string) {
     const r = repo(ctx.cwd)
     if (!r) return 'Requires a named Git branch'
     const valid = () => scope(ctx)?.local === r.local
     const dream = kind === 'dream'
     const change = args === 'on' || args === 'off'
+    const interactive = ctx.mode === 'tui' && ctx.hasUI
+    if (args === 'status' || (!interactive && !dream && !args))
+      return statusReport(r, cfg, dream, interactive)
+    if (!dream && (args === 'manage' || !args) && interactive) {
+      const prefs = preferences(r, cfg)
+      if (!configuredLLM(settings().cfg.llm)) return 'Configure Hindsight via /settings → Memory'
+      return manageMemory(
+        ctx.ui,
+        r,
+        () =>
+          waitForMemory(ctx, 'Loading repository memory · ' + r.branch, async () =>
+            inventory(r, await service()),
+          ),
+        'Memory · ' +
+          r.branch +
+          ' · ' +
+          (prefs.enabled ? 'on' : 'off') +
+          ' · auto dream ' +
+          (prefs.auto ? 'on' : 'off'),
+        () => configured.clear(),
+        reviewer(ctx),
+      )
+    }
     if (!dream && args === 'on' && ctx.mode === 'tui' && ctx.hasUI) {
       const { llm } = settings().cfg
       if (!configuredLLM(llm) && !(await configureMemory(ctx))) return 'Cancelled'
@@ -200,7 +327,9 @@ export function memory(pi: ExtensionAPI, cfg: Config, child = false) {
     if (!preferences(r, cfg).enabled) return 'Memory disabled. Use /memory on'
     if (!dream && args === 'clear') {
       if (ctx.mode !== 'tui' || !ctx.hasUI) throw Error('Branch clearing requires an interactive terminal')
-      const local = new Bank(await service(), r.local)
+      const api = await waitForMemory(ctx, 'Connecting to Hindsight · ' + r.branch, service)
+      if (!api) return 'Stopped waiting for memory'
+      const local = new Bank(api, r.local)
       const message = await clearBranch(
         r,
         local,
@@ -209,7 +338,10 @@ export function memory(pi: ExtensionAPI, cfg: Config, child = false) {
           (await ctx.ui.select(title, ['Cancel', 'Clear branch memory'], { blockedKind: 'permission' })) ===
           'Clear branch memory',
       )
-      if (message !== 'Cancelled') configured.clear()
+      if (message !== 'Cancelled') {
+        configured.clear()
+        forgetBranch(r)
+      }
       return message
     }
     if (!dream && args === 'audit') return history(r)
@@ -222,22 +354,18 @@ export function memory(pi: ExtensionAPI, cfg: Config, child = false) {
       (prefs.auto ? 'on' : 'off') +
       (existsSync(r.db) ? ' · legacy data available via /memory import' : '')
     if (!configuredLLM(hs.llm)) return status + '\nConfigure the memory model via /settings → Memory'
-    const { local, global } = await banks(r, cfg)
+    const ready = await waitForMemory(ctx, 'Connecting to Hindsight · ' + r.branch, () => banks(r, cfg))
+    if (!ready) return 'Stopped waiting for memory'
+    const { local, global } = ready
     if (!valid()) throw Error('Branch changed')
     if (change) return status
     if (dream) {
-      if (args === 'status')
-        return (
-          status +
-          '\n' +
-          JSON.stringify({ branch: await local.operations(), global: await global.operations() })
-        )
       if (args && args !== 'global') return '/dream [global|on|off|status]'
       const operation = await (args === 'global' ? global : local).consolidate()
       audit(r, { operation, scope: args || 'branch' })
       return 'Dream submitted: ' + operation
     }
-    if (args === 'promote') return promote(r, local, global, valid)
+    if (args === 'promote') return promote(r, local, global, valid, reviewer(ctx))
     if (args === 'import') return legacy(r, local, valid)
     if (args === 'global' || args === 'branch')
       return JSON.stringify(
@@ -246,20 +374,13 @@ export function memory(pi: ExtensionAPI, cfg: Config, child = false) {
         ),
       )
     if (args.startsWith('search ')) return JSON.stringify(await recall({ local, global }, args.slice(7)))
-    const [branch, shared] = await Promise.all([local.ids(), global.ids()])
-    return (
-      status +
-      '\n' +
-      JSON.stringify({
-        branch: local.id,
-        global: global.id,
-        service: 'ready',
-        documents: { branch: branch.length, global: shared.length },
-      })
-    )
+    return '/memory [status|on|off|search <query>|global|branch|promote|clear|audit|import]'
   }
   for (const [name, description] of [
-    ['memory', 'on | off | status | search <query> | global | branch | promote | clear | audit | import'],
+    [
+      'memory',
+      'Manage repository memory | on | off | status | search <query> | global | branch | promote | clear | audit | import',
+    ],
     ['dream', 'on | off | status | global'],
   ]) {
     pi.registerCommand(name, {

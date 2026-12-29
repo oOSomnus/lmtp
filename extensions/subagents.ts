@@ -1,6 +1,7 @@
+import { stripTerminalSequences } from '@earendil-works/pi-tui'
 import type { Activity } from '../src/session-data.js'
 import { existsSync } from 'node:fs'
-import { getSupportedThinkingLevels } from '@earendil-works/pi-ai/compat'
+import { getSupportedThinkingLevels } from '@earendil-works/pi-ai'
 import { roles, modes } from '../src/roles.js'
 import { createTree, treeCwd, removeTree, treeChanges } from '../src/worktrees.js'
 import { taskTools } from './tasks.js'
@@ -20,11 +21,19 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { dir, type Config } from '../src/home.js'
 import { model, result } from '../src/common.js'
 import { search } from './search.js'
-import { memory } from './memory.js'
+import { status } from './context.js'
+import { menu, confirm, field } from '../src/settings-ui.js'
 import { gortex } from './gortex.js'
 
 type Worker = Assignment & { session?: AgentSession; ctx: ExtensionContext }
-export function subagents(pi: ExtensionAPI, cfg: Config, activity: Activity) {
+export function subagents(
+  pi: ExtensionAPI,
+  cfg: Config,
+  activity: Activity,
+  bili?: ExtensionFactory,
+  configure?: (ctx: ExtensionContext) => Promise<void> | undefined,
+) {
+  const running = { ...cfg }
   const workers = new Map<string, Worker>()
   const inbox: { id: string; message: string }[] = []
   const tasks = taskTools(pi, cfg)
@@ -191,7 +200,6 @@ export function subagents(pi: ExtensionAPI, cfg: Config, activity: Activity) {
           }))
           if (!readonly) {
             if (cfg.search.enabled) search(child, cfg.search)
-            memory(child, cfg, true)
             if (cfg.gortex) gortex(child)
           }
           child.registerTool({
@@ -213,6 +221,7 @@ export function subagents(pi: ExtensionAPI, cfg: Config, activity: Activity) {
       ]
       if (cfg.pstack && usingPstack(ctx))
         extensions.push((child) => pstack(child, ctx.sessionManager.getSessionDir()))
+      if (bili) extensions.push(bili)
       const loader = new DefaultResourceLoader({
         cwd,
         agentDir,
@@ -231,7 +240,17 @@ export function subagents(pi: ExtensionAPI, cfg: Config, activity: Activity) {
         thinkingLevel: level,
         resourceLoader: loader,
         ...(readonly
-          ? { tools: ['read', 'grep', 'find', 'ls', 'send_message'], excludeTools: ['mcp__*', 'codemode'] }
+          ? {
+              tools: [
+                'read',
+                'grep',
+                'find',
+                'ls',
+                'send_message',
+                ...(bili ? ['compress', 'decompress', 'search_context'] : []),
+              ],
+              excludeTools: ['mcp__*', 'codemode'],
+            }
           : {}),
         sessionManager: prior?.file
           ? SessionManager.open(prior.file, folder, cwd)
@@ -317,6 +336,66 @@ export function subagents(pi: ExtensionAPI, cfg: Config, activity: Activity) {
     parameters: Type.Object({ id: Type.String() }),
     async execute(_, p, s, u, ctx) {
       return result(JSON.stringify(treeChanges(managed(ctx, p.id).tree)))
+    },
+  })
+  pi.registerCommand('subagents', {
+    description: 'Inspect, message, close and configure subagents',
+    async handler(_, ctx) {
+      const { ui } = ctx
+      if (!ctx.hasUI || ctx.mode !== 'tui')
+        return ui.notify('Subagents require an interactive terminal', 'error')
+      for (;;) {
+        const list = [...workers.values()]
+        const index = await menu(
+          ui,
+          'Subagents · ' +
+            list.length +
+            ' / ' +
+            cfg.subagents.max +
+            (cfg.subagents.enabled ? '' : ' · disabled'),
+          [
+            ...list.map((w) => [w.id, w.role, w.status, w.model, w.task_id].filter(Boolean).join(' · ')),
+            'Defaults and role overrides',
+            'Refresh',
+          ],
+        )
+        if (index < 0) return
+        if (index === list.length) await configure?.(ctx)
+        const w = list[index]
+        if (!w || workers.get(w.id) !== w) continue
+        const progress = tasks
+          .db(ctx)
+          .list()
+          .find((t) => t.id === w.task_id)?.progress
+        const title = [
+          w.id + ' · ' + w.role + ' · ' + w.status,
+          status(running, w.model),
+          w.effort + ' · ' + w.isolation + ' · ' + w.cwd,
+          (w.task_id || 'Task') + ' · ' + w.prompt.slice(0, 400),
+          progress?.slice(-300),
+          w.output.slice(-400),
+        ]
+          .filter(Boolean)
+          .join('\n')
+        const action = await ui.select(
+          stripTerminalSequences(title),
+          w.session ? ['Back', 'Send message', 'Close agent'] : ['Back'],
+        )
+        try {
+          if (action === 'Send message') {
+            const msg = await field(ui, 'Message ' + w.id)
+            if (msg && workers.get(w.id) === w) await deliver(w.id, msg)
+          }
+          if (
+            action === 'Close agent' &&
+            (await confirm(ui, 'Close ' + w.id + ' and stop any running work?', 'Close agent')) &&
+            workers.get(w.id) === w
+          )
+            await close(w)
+        } catch (e) {
+          ui.notify(String(e), 'error')
+        }
+      }
     },
   })
   pi.registerCommand('worktrees', {

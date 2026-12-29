@@ -30,6 +30,8 @@ ln -s "$PWD/dist/src/cli.js" "$HOME/.local/bin/lmtp"
 ## What runs by default
 
 - **Web search** uses built-in SearXNG on first search. Queries can reach external search engines. **Gortex** downloads a code indexer on first use. See [requirements and settings](docs/settings.md) to configure or disable either tool.
+- **Context compression** defaults to Bili. Use `/context status` to check the active threshold. Both parent and worker models support percentages and fixed token counts.
+- Use `/subagents` to inspect and manage workers (eight slots by default) and `/memory` to manage branch memories across the current repository.
 - **Subagents** support shared directories, read-only reviews and isolated Git worktrees. Use `/tasks` to see progress. Commands and extensions have your user's filesystem permissions. Start lmtp in a project you trust.
 - **[Local plugins](docs/settings.md#local-plugins)** support async questions, recurring checks, terminal and browser verification, and skill creation. Toggle them independently in `/settings`.
 - **[pstack](docs/settings.md#pstack)** is enabled by default. Try `/poteto-mode <task>` or `/poteto-help`. The first command downloads the plugin.

@@ -75,7 +75,7 @@ export async function configureMemory(ctx: ExtensionContext) {
           continue
         }
         if (n === 4) {
-          await judge('Return an empty items array.', {}, { cfg, apiKey: initial.apiKey })
+          await judge('Return an empty items array.', {}, { cfg, apiKey: initial.apiKey }, ctx)
           ui.notify('Memory model responded with valid JSON')
           continue
         }

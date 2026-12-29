@@ -6,6 +6,20 @@ English · [简体中文](memory.zh-CN.md) · [lmtp](../README.md)
 
 **Before enabling memory**, decide which provider may receive project data. The memory model can process notes and, during promotion, excerpts from committed files. Remote embedding services also receive text. Avoid storing secrets. Model calls may incur charges.
 
+## Repository memory manager
+
+After configuring Hindsight, run `/memory` on a named branch. Stored data remains manageable with automatic memory disabled. An asterisk marks the current branch. Deleted local branches appear as `[deleted]`. Unverified historical banks are excluded.
+
+First startup may download local models. Press Esc to leave the loading screen while startup continues in the background. Use `/memory status` or **Settings → Memory → Status** to check progress and document counts.
+
+Use arrows to navigate, Enter for documents, evidence and jobs, `g` for shared memory, `/` to filter, `s` to sort and `r` to refresh. Space toggles a branch and `a` toggles all visible branches. Filtering keeps selections. With no selection, actions apply to the highlighted row.
+
+- `p` promotes against committed evidence on each branch without checking it out. Deleted branches are skipped.
+- `d` submits a separate consolidation job for each branch.
+- `x` permanently deletes selected branch memories and promotion progress. Shared memory, Git branches and sessions survive.
+
+Check all branches and pending counts at confirmation. Esc cancels remaining branches during execution. Completed actions stay in effect.
+
 ## Enable memory
 
 1. Install `python3` and `uv`. The launcher uses uv to create a Python 3.12 environment. Allow network access and disk space for dependencies and local models.

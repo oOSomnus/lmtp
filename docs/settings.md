@@ -31,7 +31,9 @@ To try a model first, set **Search model** and select **Effort** again after cha
 
 ## Subagents and code indexing
 
-**Subagents** defaults to four slots (range 1–64). Workers inherit the main model unless you choose another. Changing the worker model resets effort to **inherit**. Workers can edit the same files, so assign separate tasks. Disabling creation leaves existing workers available.
+Use `/subagents` to inspect workers, tasks, models, thresholds and progress, send messages or close a worker. Open **Defaults and role overrides** to configure workers. Workers have no repository memory tools or automatic recall. They can send findings to the parent to save.
+
+**Subagents** defaults to eight slots (range 1–64). Workers inherit the main model unless you choose another. Changing the worker model resets effort to **inherit**. Workers can edit the same files, so assign separate tasks. Disabling creation leaves existing workers available.
 
 The agent uses `spawn_agent`, `send_message`, `list_agents`, `wait_agent` and `close_agent`. Ask it to close finished workers to free slots. Workers cannot spawn more agents.
 
@@ -92,9 +94,18 @@ Use `check_skill` for the current revision before updating. The tool validates n
 
 ## Context Compression
 
-Run `/context status` to see the active mode. Use `/context billion` for [billion-context](https://github.com/ranxianglei/billion-context) or `/context pi` for the default. Restart lmtp to apply changes.
+[Bili](https://github.com/ranxianglei/billion-context) is the default. Check the running model, engine, threshold and source with `/context status`. Switch with `/context pi` or `/context billion`. Restart after changes. Plugin load failures fall back to Pi.
 
-Under **Context Compression**, the Bili threshold (1–90%, default 30%) determines when to prompt for compression. Usage can exceed it. lmtp regenerates `bili/billion-context.json` on startup with Bili enabled. If the plugin fails to load, that session uses Pi.
+Under **Settings → Context Compression**, set a default or choose **Add model override**. Choose a percentage (1–90%, default 30%) or a positive token count. **Restore default** removes an override. Workers use their own model’s rule. Legacy `compressionPercent` values are read automatically. This example prompts for compression at 200,000 tokens for one model. Usage can exceed the threshold and provider limits still apply.
+
+```json
+{
+  "compression": {
+    "default": { "type": "percent", "value": 30 },
+    "models": { "provider/model-id": { "type": "tokens", "value": 200000 } }
+  }
+}
+```
 
 ## Data and credentials
 

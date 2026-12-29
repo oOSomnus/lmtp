@@ -55,6 +55,12 @@ globalThis.fetch = async (input, options) => {
   if (!lookup && !child && !parallel && tools.length === 1)
     calls.push(call('wait_agent', { timeout: 5000 }, 1))
   const latest = body.messages.findLast((m) => m.role === 'user')?.content?.[0]?.text
+  if (!child && body.messages.some((m) => m.role === 'user' && m.content?.[0]?.text === 'capacity-probe')) {
+    calls.length = 0
+    if (!tools.length) for (let i = 0; i < 9; i++) calls.push(call('spawn_agent', { prompt: 'slot ' + i }, i))
+    if (tools.length === 9) calls.push(call('close_agent', { id: 'agent-1' }))
+    if (tools.length === 10) calls.push(call('spawn_agent', { prompt: 'replacement' }))
+  }
   if (!child && latest === 'role-probe') {
     calls.length = 0
     if (!tools.length) calls.push(call('task_create', { title: 'review candidate' }))

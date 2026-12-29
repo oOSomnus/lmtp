@@ -30,6 +30,8 @@ ln -s "$PWD/dist/src/cli.js" "$HOME/.local/bin/lmtp"
 ## 默认行为
 
 - **联网搜索**首次查询时会安装内置 SearXNG，查询内容可能发送给外部搜索引擎。**Gortex** 首次使用时会下载代码索引工具。[配置指南](docs/settings.zh-CN.md)列出了运行条件和关闭方法。
+- **上下文压缩**默认使用 Bili。用 `/context status` 查看生效阈值。主代理和子代理均可按模型使用百分比或固定 token 数。
+- 用 `/subagents` 检查和管理子代理（默认上限 8），用 `/memory` 查看和批量处理当前仓库的分支记忆。
 - **子代理**支持共享目录、只读审查和独立 Git 工作树。使用 `/tasks` 查看进度。命令和扩展拥有当前用户的文件访问权限。请在可信项目中运行 lmtp。
 - **[本地插件](docs/settings.zh-CN.md#本地插件)** 支持异步提问、定时检查、终端与浏览器验证和技能创建。在 `/settings` 中可以分别关闭。
 - **[pstack](docs/settings.zh-CN.md#pstack)** 默认开启。输入 `/poteto-mode <任务>` 或 `/poteto-help` 即可使用，首次调用时下载插件。

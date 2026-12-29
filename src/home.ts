@@ -57,6 +57,12 @@ export function isolate() {
     BILI_SESSIONS_DIR: dir('bili', 'sessions'),
   })
 }
+export type Threshold = { type: 'percent' | 'tokens'; value: number }
+function threshold(input: unknown): Threshold | undefined {
+  const t = input as Threshold
+  if (!Number.isSafeInteger(t?.value) || t.value < 1) return
+  if (t.type === 'tokens' || (t.type === 'percent' && t.value <= 90)) return t
+}
 export const defaults = {
   search: { enabled: true, model: '', effort: 'default', engine: 'searxng', apiKey: '', searxngUrl: '' },
   gortex: true,
@@ -65,13 +71,16 @@ export const defaults = {
   loop: true,
   teamKit: true,
   skillCreator: true,
-  compaction: 'pi',
-  compressionPercent: 30,
+  compaction: 'billion',
+  compression: {
+    default: { type: 'percent', value: 30 } as Threshold,
+    models: {} as Record<string, Threshold>,
+  },
   subagents: {
     enabled: true,
     model: '',
     effort: 'inherit',
-    max: 4,
+    max: 8,
     isolation: 'shared',
     autoCleanup: true,
     showTasks: true,
@@ -82,7 +91,17 @@ export const defaults = {
 }
 export type Config = typeof defaults
 export function configuration() {
-  const cfg = json(join(dir(), 'config.json'), defaults)
+  const cfg: Config & { compressionPercent?: number } = json(join(dir(), 'config.json'), defaults)
+  // A missing section retains the default reference after json()'s shallow merge.
+  const compression = cfg.compression === defaults.compression ? undefined : cfg.compression
+  const legacy = threshold({ type: 'percent', value: cfg.compressionPercent })
+  cfg.compression = {
+    default: threshold(compression?.default) ?? legacy ?? defaults.compression.default,
+    models: Object.fromEntries(
+      Object.entries(cfg.compression?.models ?? {}).filter(([key, t]) => key.includes('/') && threshold(t)),
+    ),
+  }
+  delete cfg.compressionPercent
   // Migrate the previous unconfigured Brave default without changing explicit choices.
   if (cfg.search.engine === 'brave' && !cfg.search.apiKey && !cfg.search.effort) cfg.search.engine = 'searxng'
   for (const k of ['search', 'subagents', 'memory', 'dreaming'] as const)

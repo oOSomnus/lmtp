@@ -184,6 +184,12 @@ try {
   assert.equal((await a.document(id)).original_text, entry.text)
   assert.equal((await a.document(id)).document_metadata.file, entry.file)
   assert.deepEqual(await a.ids(), [id])
+  const { inventory } = await import('../dist/src/memory-manager.js')
+  const view = await inventory(scope(repo), api)
+  assert.deepEqual(
+    view.rows.map((row) => [row.r.branch, row.count]),
+    [['main', 1]],
+  )
   assert.deepEqual(await b.ids(), [])
   assert.ok((await a.recall('blue turbine')).some((t) => t.text.includes('turbine')))
   assert.equal((await b.recall('blue turbine')).length, 0)

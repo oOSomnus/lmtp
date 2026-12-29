@@ -23,10 +23,14 @@ export function repo(cwd: string) {
   const id = hash(realpathSync(common))
   const branch = git(cwd, 'symbolic-ref', 'HEAD').replace(/^refs\/heads\//, '')
   if (!branch) return
+  return branchRepo(cwd, id, branch)
+}
+export function branchRepo(cwd: string, id: string, branch: string) {
   const path = dir('repositories', id)
   const name = hash(branch)
   return {
     cwd,
+    id,
     branch,
     path,
     db: join(path, name + '.sqlite'),

@@ -1,5 +1,11 @@
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent'
-import { completeSimple, getSupportedThinkingLevels } from '@earendil-works/pi-ai/compat'
+import {
+  getSupportedThinkingLevels,
+  type Context,
+  type ModelsSimpleStreamOptions,
+  type Model,
+  type Api,
+} from '@earendil-works/pi-ai'
 import { modelFetch } from './network.js'
 
 export class SearchTimeout extends Error {}
@@ -13,6 +19,28 @@ export function model(ctx: ExtensionContext, name: string) {
   if (!m || (name && i < 1)) throw Error('Unknown model. Use provider/model in lmtp config.json')
   return m
 }
+export type ModelSession = Pick<ExtensionContext, 'modelRegistry'> &
+  Partial<Pick<ExtensionContext, 'sessionManager'>>
+
+// Delegate authentication, endpoint selection and provider-specific session headers to Pi.
+export function completeModel(
+  ctx: ModelSession,
+  m: Model<Api>,
+  input: Context,
+  effort: string | undefined,
+  options: ModelsSimpleStreamOptions,
+) {
+  const level = getSupportedThinkingLevels(m).find((value) => value === effort)
+  return ctx.modelRegistry
+    .streamSimple(m, input, {
+      ...options,
+      sessionId: ctx.sessionManager?.getSessionId() ?? crypto.randomUUID(),
+      reasoning: level === 'off' ? undefined : level,
+      fetch: modelFetch,
+    })
+    .result()
+}
+
 export async function ask(
   ctx: ExtensionContext,
   name: string,
@@ -23,21 +51,17 @@ export async function ask(
   effort = 'default',
 ) {
   const m = model(ctx, name)
-  const auth = await ctx.modelRegistry.getApiKeyAndHeaders(m)
-  if (!auth.ok) throw Error(auth.error)
-  const level = getSupportedThinkingLevels(m).find((value) => value === effort)
   let responding = false
-  const reply = await completeSimple(
-    { ...m, baseUrl: auth.baseUrl || m.baseUrl },
+  const reply = await completeModel(
+    ctx,
+    m,
     {
       systemPrompt,
       messages: [{ role: 'user', content: text, timestamp: Date.now() }],
     },
+    effort,
     {
-      apiKey: auth.apiKey,
-      headers: auth.headers,
       signal,
-      fetch: modelFetch,
       ...(search
         ? {
             maxRetries: 1,
@@ -47,7 +71,6 @@ export async function ask(
             },
           }
         : {}),
-      reasoning: level === 'off' ? undefined : level,
       onPayload:
         search && m.api === 'openai-responses'
           ? (payload) => ({

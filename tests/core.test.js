@@ -95,7 +95,7 @@ test('native bank controls automatic consolidation and only lmtp owns storage', 
     defaults,
     true,
   )
-  assert.deepEqual(Object.keys(tools), ['memory_save', 'memory_search', 'memory_reflect'])
+  assert.deepEqual(Object.keys(tools), [])
   assert.deepEqual(commands, {})
 })
 test('promotion gates global writes, recovers partial failure and submits one dream', async () => {
@@ -229,22 +229,19 @@ test('search retries temporary failures once, sends effort and reports auth fail
     if (++attempts === 1) return Response.json({ error: { message: 'Unavailable' } }, { status: 503 })
     return Response.json({ error: { message: 'Unauthorized' } }, { status: 401 })
   })
-  const modelRegistry = {
-    find: () => ({
-      provider: 'openai',
-      id: 'test',
-      api: 'openai-responses',
-      baseUrl: 'https://mock.invalid',
-      reasoning: true,
-      input: ['text'],
-    }),
-    getApiKeyAndHeaders: async () => ({ ok: true, apiKey: 'dummy' }),
-  }
+  const { ModelRegistry, ModelRuntime } = await import('@earendil-works/pi-coding-agent')
+  const runtime = await ModelRuntime.create({
+    authPath: join(tmp, 'test-search-auth.json'),
+    modelsPath: null,
+  })
+  t.after(() => runtime.dispose())
+  await runtime.setRuntimeApiKey('openai', 'dummy')
+  const modelRegistry = new ModelRegistry(runtime)
   let failure
   await assert.rejects(
     runSearch(
       { modelRegistry },
-      { ...defaults.search, engine: 'brave', model: 'openai/test', effort: 'high' },
+      { ...defaults.search, engine: 'brave', model: 'openai/gpt-5.4', effort: 'high' },
       'query',
       2,
       new AbortController().signal,
@@ -313,7 +310,9 @@ test('pstack uses global repository storage, verifies downloads and can be disab
   assert.equal(commands.get('comment-sicko'), 'agents/comment-sicko.md')
   assert.ok(workspace(cwd).startsWith(join(process.env.LMTP_HOME, 'workspaces')))
   assert.notEqual(workspace(cwd), workspace(tmp))
-  assert.ok(!(await plugins({ ...defaults, pstack: false })).some((e) => e.name === 'pstack'))
+  assert.ok(
+    !(await plugins({ ...defaults, compaction: 'pi', pstack: false })).some((e) => e.name === 'pstack'),
+  )
   t.mock.method(globalThis, 'fetch', async () => new Response('bad archive'))
   await assert.rejects(install(), /checksum mismatch/)
   assert.equal(existsSync(bundle), false)
@@ -342,7 +341,7 @@ test('pstack guards generated skill paths for both parent and worker', async () 
   }
 })
 
-for (const prompt of ['delegate', 'parallel', 'lookup', 'pstack'])
+for (const prompt of ['delegate', 'parallel', 'lookup', 'pstack', 'capacity-probe'])
   test('offline pi CLI ' + prompt, async () => {
     const home = join(tmp, prompt)
     mkdirSync(join(home, 'agent'), { recursive: true })
@@ -351,7 +350,10 @@ for (const prompt of ['delegate', 'parallel', 'lookup', 'pstack'])
     writeFileSync(join(cwd, 'AGENTS.md'), 'foreign-prompt')
     mkdirSync(join(cwd, '.pi'), { recursive: true })
     writeFileSync(join(cwd, '.pi/settings.json'), '{"defaultModel":"foreign"}')
-    writeFileSync(join(home, 'config.json'), JSON.stringify({ search: { model: 'mock/test' } }))
+    writeFileSync(
+      join(home, 'config.json'),
+      JSON.stringify({ compaction: 'pi', search: { model: 'mock/test' } }),
+    )
     if (prompt === 'pstack') {
       const { bundle, workspace } = await import('../dist/src/pstack.js')
       const cached = join(home, 'pstack', bundle.split('/').at(-1), 'skills', 'poteto-mode')
@@ -371,7 +373,7 @@ for (const prompt of ['delegate', 'parallel', 'lookup', 'pstack'])
         '---\nname: verify-demo\ndescription: global verification fixture\n---\nverify',
       )
     }
-    if (prompt === 'lookup') {
+    if (prompt === 'lookup' || prompt === 'capacity-probe') {
       const branch = repo(cwd)
       const project = join(home, 'repositories', branch.db.split('/').at(-2))
       mkdirSync(project, { recursive: true })
@@ -411,7 +413,20 @@ for (const prompt of ['delegate', 'parallel', 'lookup', 'pstack'])
       .split('\n')
       .map((x) => JSON.parse(x))
     assert.ok(requests[0].names.includes('web_search'))
-    assert.equal(requests[0].names.includes('memory_save'), prompt === 'lookup')
+    assert.equal(
+      requests[0].names.includes('memory_save'),
+      prompt === 'lookup' || prompt === 'capacity-probe',
+    )
+    if (prompt === 'capacity-probe') {
+      assert.match(raw, /Agent limit reached/)
+      assert.match(raw, /agent-9/)
+      const children = requests.filter(
+        (r) => r.names.includes('send_message') && !r.names.includes('spawn_agent'),
+      )
+      assert.ok(children.length >= 8)
+      for (const child of children) assert.ok(!child.names.some((name) => name.startsWith('memory_')))
+      return
+    }
     if (prompt === 'lookup') {
       const tool = requests.at(-1).messages.find((m) => m.role === 'tool')
       assert.match(tool.content, /source https:\/\/example.com/)
@@ -556,8 +571,8 @@ test('settings toggles persist under lmtp, keep tool scopes and apply immediatel
   assert.equal(saved.pstack, false)
   assert.equal(saved.gortex, false)
   assert.equal(saved.subagents.enabled, false)
-  assert.equal(saved.compaction, 'billion')
-  assert.equal(saved.compressionPercent, 30)
+  assert.equal(saved.compaction, 'pi')
+  assert.deepEqual(saved.compression.default, { type: 'percent', value: 30 })
   assert.equal(existsSync(join(cwd, '.lmtp')), false)
 })
 
@@ -701,7 +716,7 @@ test('native settings adapter preserves upstream rows and opens the selected gro
 test('named built-ins show once on interactive startup and respect quiet mode', async () => {
   const { plugins } = await import('../dist/src/plugins.js')
   for (const show of [true, false]) {
-    const extensions = await plugins(structuredClone(defaults), show)
+    const extensions = await plugins(structuredClone({ ...defaults, compaction: 'pi' }), show)
     const messages = []
     const ctx = { mode: 'tui', hasUI: true, ui: { notify: (m) => messages.push(m) } }
     const starts = []
@@ -885,6 +900,7 @@ test('readonly reviewer gets only inspection tools and resumes from disk', () =>
   writeFileSync(
     join(home, 'config.json'),
     JSON.stringify({
+      compaction: 'pi',
       pstack: false,
       subagents: { roles: { reviewer: { model: 'mock/test', prompt: 'review fixture' } } },
     }),
@@ -933,6 +949,7 @@ for (const skill of ['arena', 'swarm', 'interrogate'])
     mkdirSync(join(home, 'agent'), { recursive: true })
     const models = JSON.parse(readFileSync('tests/models.json', 'utf8'))
     models.providers.mock.models.push({ ...models.providers.mock.models[0], id: 'second' })
+    writeFileSync(join(home, 'config.json'), JSON.stringify({ compaction: 'pi' }))
     writeFileSync(join(home, 'agent/models.json'), JSON.stringify(models))
     execFileSync(
       process.execPath,
@@ -1210,7 +1227,7 @@ test('plugins toggle independently and workspace migration keeps conflicting cop
     pstack: 'pstack',
   }
   for (const key of Object.keys(keys)) {
-    const names = (await plugins({ ...defaults, [key]: false })).map((x) => x.name)
+    const names = (await plugins({ ...defaults, compaction: 'pi', [key]: false })).map((x) => x.name)
     for (const [other, name] of Object.entries(keys)) assert.equal(names.includes(name), other !== key)
   }
   const { workspace } = await import('../dist/src/pstack.js')
@@ -1226,4 +1243,233 @@ test('plugins toggle independently and workspace migration keeps conflicting cop
   assert.ok(existsSync(join(state, 'skills', 'migrate')))
   for (const place of [old, join(state, 'skills')])
     assert.equal(readFileSync(join(place, 'same', 'SKILL.md'), 'utf8'), place)
+})
+
+test('compression defaults, legacy values, model overrides and agent limits', async () => {
+  const { configuration } = await import('../dist/src/home.js')
+  const { status, limits } = await import('../dist/extensions/context.js')
+  const file = join(process.env.LMTP_HOME, 'config.json')
+  const previous = existsSync(file) && readFileSync(file)
+  try {
+    writeFileSync(file, '{}')
+    const cfg = configuration()
+    assert.equal(cfg.subagents.max, 8)
+    assert.equal(cfg.compaction, 'billion')
+    assert.match(status(cfg, 'a/test'), /30% · default/)
+    writeFileSync(file, JSON.stringify({ compaction: 'pi', compressionPercent: 45, subagents: { max: 4 } }))
+    const old = configuration()
+    assert.equal(old.compaction, 'pi')
+    assert.equal(old.subagents.max, 4)
+    assert.equal(old.compression.default.value, 45)
+    const rule = { type: 'tokens', value: 200000 }
+    writeFileSync(
+      file,
+      JSON.stringify({
+        compression: { models: { 'a/test': rule, 'b/test': { type: 'percent', value: 110 } } },
+      }),
+    )
+    const next = configuration()
+    assert.match(status(next, 'a/test'), /200,000 tokens · model override/)
+    assert.match(status(next, 'b/test'), /30% · default/)
+    for (const size of [100000, 272000, 1000000]) {
+      const c = limits(rule, size)
+      assert.equal(Math.round(c.modelContextLimit * c.maxContextLimit), 200000)
+      assert.ok(c.maxContextLimit <= 0.9)
+    }
+  } finally {
+    if (previous) writeFileSync(file, previous)
+    else rmSync(file, { force: true })
+  }
+})
+
+test('repository manager isolates deleted branches, batches dreams and skips a changed deletion', async () => {
+  const { branchRepo } = await import('../dist/src/repository.js')
+  const { inventory, manageMemory } = await import('../dist/src/memory-manager.js')
+  const root = repo(cwd)
+  const a = branchRepo(cwd, root.id, 'historical/a')
+  const b = branchRepo(cwd, root.id, 'historical/b')
+  const foreign = branchRepo(cwd, 'another-clone', a.branch)
+  const banks = new Map(
+    [a, b, foreign].map((r) => [r.local, [{ id: 'one', document_metadata: { branch: r.branch } }]]),
+  )
+  banks.set(root.global, [{ id: 'shared' }])
+  const dreams = []
+  const api = {
+    async call(path, body, method) {
+      if (path.startsWith('/v1/default/banks?'))
+        return { banks: [...banks.keys()].map((bank_id) => ({ bank_id })), total: banks.size }
+      const id = path.split('/')[4]
+      if (method === 'DELETE') {
+        banks.delete(id)
+        return { success: true }
+      }
+      if (path.includes('/documents?')) return { items: banks.get(id) }
+      if (path.includes('/operations?')) return { operations: [] }
+      if (path.endsWith('/consolidate')) {
+        dreams.push(id)
+        return { operation_id: 'dream' }
+      }
+      throw Error(path)
+    },
+  }
+  const view = await inventory(root, api)
+  assert.deepEqual(view.shared, ['shared'])
+  assert.deepEqual(
+    view.rows.map((row) => [row.r.branch, row.deleted]),
+    [
+      [a.branch, true],
+      [b.branch, true],
+    ],
+  )
+  const keys = ['ad', 'ax', '\x1b']
+  const reports = []
+  const ui = {
+    custom: async (build) => {
+      let result
+      const component = build(
+        { requestRender() {}, terminal: { rows: 30 } },
+        { fg: (_, text) => text },
+        null,
+        (x) => (result = x),
+      )
+      assert.match(component.render(120).join('\n'), /deleted/)
+      for (const key of keys.shift()) component.handleInput(key)
+      return result
+    },
+    onTerminalInput: () => () => {},
+    setStatus() {},
+    async select(title, options) {
+      if (options.length === 1) reports.push(title)
+      if (options[1] === 'delete 2 branches') banks.get(a.local).push({ id: 'new' })
+      return options.at(-1)
+    },
+  }
+  await manageMemory(
+    ui,
+    root,
+    () => inventory(root, api),
+    'Memory',
+    () => {},
+  )
+  assert.deepEqual(dreams, [a.local, b.local])
+  assert.match(reports.at(-1), /changed/)
+  assert.deepEqual([...banks.keys()], [a.local, foreign.local, root.global])
+})
+
+test('promotion verifies a different branch without switching the worktree', async () => {
+  const { branchRepo } = await import('../dist/src/repository.js')
+  const root = repo(cwd)
+  const target = branchRepo(cwd, root.id, 'other-evidence')
+  const head = git('rev-parse', 'HEAD^')
+  git('branch', target.branch, head)
+  try {
+    const source = {
+      ids: async () => ['document'],
+      reflect: async () => 'summary',
+      document: async () => ({ original_text: 'note', document_metadata: { file: 'sample' } }),
+    }
+    const entries = []
+    const shared = {
+      recall: async () => [],
+      save: async (entry) => entries.push(entry),
+      consolidate: async () => 'ok',
+    }
+    await promote(
+      target,
+      source,
+      shared,
+      () => true,
+      async (_, input) => {
+        if (input.rows) return [{ index: 0, text: 'useful note' }]
+        assert.equal(input.items[0].evidence, 'correct fact')
+        return [{ index: 0, score: 5, accept: true, reason: 'ok' }]
+      },
+    )
+    assert.equal(entries[0].head, head)
+    assert.equal(entries[0].branch, target.branch)
+    assert.equal(repo(cwd).local, root.local)
+  } finally {
+    git('branch', '-D', target.branch)
+  }
+})
+
+test('native Pi sessions route all OpenCode Go and OpenAI chat models through memory', async (t) => {
+  const { ModelRegistry, ModelRuntime } = await import('@earendil-works/pi-coding-agent')
+  const { memoryCompletion } = await import('../dist/src/memory-model.js')
+  const agent = mkdtempSync(join(tmp, 'catalog-'))
+  const authPath = join(agent, 'auth.json')
+  const credential = { type: 'api_key', key: 'dummy' }
+  writeFileSync(authPath, JSON.stringify({ 'opencode-go': credential, openai: credential }))
+  const runtime = await ModelRuntime.create({ authPath, modelsPath: null })
+  t.after(() => runtime.dispose())
+  const ctx = {
+    modelRegistry: new ModelRegistry(runtime),
+    sessionManager: { getSessionId: () => 'test-session' },
+  }
+  const text = '{"items":[]}'
+  const events = {
+    'openai-completions': [
+      {
+        id: 'test',
+        choices: [{ index: 0, delta: { role: 'assistant', content: text }, finish_reason: 'stop' }],
+      },
+    ],
+    'openai-responses': [
+      {
+        type: 'response.output_item.done',
+        output_index: 0,
+        item: { type: 'message', id: 'msg_1', role: 'assistant', content: [{ type: 'output_text', text }] },
+      },
+      { type: 'response.completed', response: { id: 'resp_1', status: 'completed' } },
+    ],
+    'anthropic-messages': [
+      {
+        type: 'message_start',
+        message: { id: 'msg_test', role: 'assistant', usage: { input_tokens: 1, output_tokens: 0 } },
+      },
+      { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+      { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } },
+      { type: 'content_block_stop', index: 0 },
+      { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 1 } },
+      { type: 'message_stop' },
+    ],
+    'google-generative-ai': [
+      { candidates: [{ content: { role: 'model', parts: [{ text }] }, finishReason: 'STOP' }] },
+    ],
+  }
+  let api, session
+  const mock = async (input, init) => {
+    session = new Headers(init?.headers ?? input.headers).get('x-opencode-session')
+    return new Response(
+      events[api]
+        .map(
+          (e) =>
+            (api === 'anthropic-messages' ? 'event: ' + e.type + '\n' : '') +
+            'data: ' +
+            JSON.stringify(e) +
+            '\n\n',
+        )
+        .join(''),
+      { headers: { 'content-type': 'text/event-stream' } },
+    )
+  }
+  t.mock.method(undici, 'fetch', mock)
+  t.mock.method(globalThis, 'fetch', mock)
+  const body = {
+    messages: [{ role: 'user', content: 'Return JSON.' }],
+    response_format: { type: 'json_object' },
+  }
+  const models = [...runtime.getModels('opencode-go'), ...runtime.getModels('openai')]
+  assert.ok(models.length)
+  for (const m of models) {
+    api = m.api
+    session = undefined
+    const key = m.provider + '/' + m.id
+    const reply = await memoryCompletion(ctx, key, 'low', body)
+    assert.equal(reply.choices[0].message.content, text, key)
+    assert.equal(session, m.provider === 'opencode-go' ? 'test-session' : null, key)
+  }
+  api = 'openai-completions'
+  await memoryCompletion(agent, 'opencode-go/deepseek-v4.1-flash', 'low', body)
+  assert.match(session, /^[0-9a-f-]{36}$/)
 })

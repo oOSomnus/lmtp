@@ -9,5 +9,5 @@ export function save(cfg: Config, change: Partial<Config>) {
   cfg.gortex = next.gortex
   for (const k of ['pstack', 'askUser', 'loop', 'teamKit', 'skillCreator'] as const) cfg[k] = next[k]
   cfg.compaction = next.compaction
-  cfg.compressionPercent = next.compressionPercent
+  cfg.compression = next.compression
 }

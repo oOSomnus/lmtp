@@ -20,12 +20,17 @@ def exercise(root):
     project.mkdir()
     (home / "agent").mkdir(parents=True)
     shutil.copy(base / "tests/models.json", home / "agent/models.json")
+    (home / "config.json").write_text(json.dumps({"compaction": "pi"}))
+    # Simulate another terminal holding Hindsight's startup lock, without a model download.
+    stub = root / "python3"
+    stub.write_text("#!/bin/sh\nexit 75\n")
+    stub.chmod(0o700)
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 110, 0, 0))
     proc = subprocess.Popen(
         ["node", "--import", base / "tests/mock.js", base / "dist/src/cli.js", "--model", "mock/test"],
         cwd=project, stdin=slave, stdout=slave, stderr=slave,
-        env=dict(os.environ, HOME=str(root), LMTP_HOME=str(home), TERM="xterm-256color"),
+        env=dict(os.environ, HOME=str(root), LMTP_HOME=str(home), TERM="xterm-256color", PATH=str(root) + ":" + os.environ["PATH"]),
     )
     os.close(slave)
     output = bytearray()
@@ -55,6 +60,13 @@ def exercise(root):
 
     try:
         wait_for(lambda: b"AskUser" in output)
+        send("/subagents")
+        send("\r")
+        wait_for(lambda: b"Defaults and role overrides" in output)
+        send("\r")
+        wait_for(lambda: b"Max agents" in output)
+        send("\x1b")
+        send("\x1b")
         send("ask-probe")
         send("\r")
         wait_for(lambda: len(messages()) >= 3)
@@ -76,7 +88,30 @@ def exercise(root):
         read(11)
         assert str(messages()).count("loop-probe") == 2
         assert not list(project.iterdir())
-        print("Verified questions, async work, real loop ticks, cancellation and empty project")
+        subprocess.run(["git", "init", "-q", "-b", "main"], cwd=project, check=True)
+        (home / "hindsight").mkdir(exist_ok=True)
+        (home / "hindsight/config.json").write_text(json.dumps({
+            "llm": {"provider": "pi", "model": "mock/test"},
+            "embeddings": {"provider": "local"}, "reranker": {"provider": "local"},
+        }))
+        blobs = home / "hindsight/models/hub/models--fixture--demo/blobs"
+        blobs.mkdir(parents=True)
+        (blobs / "model.incomplete").write_bytes(bytes(1024 * 1024))
+        send("/memory")
+        send("\r")
+        wait_for(lambda: b"Loading repository memory" in output and b"1.0 MiB downloaded" in output)
+        send("\x1b")
+        wait_for(lambda: b"Stopped waiting for memory" in output)
+        send("/lmtp-settings")
+        send("\r")
+        for key in ["\x1b[B"] * 3 + ["\r", "\r"]:
+            send(key)
+        wait_for(lambda: b"Connecting to Hindsight" in output)
+        send("\x1b")
+        for key in ["\x1b[B", "\x1b[B", "\r"]:
+            send(key)
+        wait_for(lambda: b"starting or busy" in output and b"Back" in output, timeout=5)
+        print("Verified questions, loops, subagents, memory startup progress, cancellation and Settings status")
     finally:
         proc.terminate()
         try:
