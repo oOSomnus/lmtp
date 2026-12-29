@@ -4,7 +4,7 @@ import { Tasks, statuses } from '../src/tasks.js'
 import { result } from '../src/common.js'
 import type { Config } from '../src/home.js'
 
-export function taskTools(pi: ExtensionAPI, cfg: Config) {
+export function taskTools(pi: ExtensionAPI, cfg: Config, current?: () => string | undefined) {
   let store: Tasks | undefined
   function db(ctx: ExtensionContext) {
     return (store ??= new Tasks(ctx.cwd, ctx.sessionManager.getSessionId()))
@@ -48,6 +48,14 @@ export function taskTools(pi: ExtensionAPI, cfg: Config) {
     },
   })
   const fields = {
+    required: Type.Optional(Type.Boolean()),
+    goal: Type.Optional(Type.String()),
+    acceptance: Type.Optional(Type.Array(Type.String())),
+    evidenceIds: Type.Optional(Type.Array(Type.String())),
+    artifactIds: Type.Optional(Type.Array(Type.String())),
+    summary: Type.Optional(Type.String()),
+    nextAction: Type.Optional(Type.String()),
+    blockedReason: Type.Optional(Type.String()),
     parent: Type.Optional(Type.String()),
     depends: Type.Optional(Type.Array(Type.String())),
     owner: Type.Optional(Type.String()),
@@ -58,7 +66,7 @@ export function taskTools(pi: ExtensionAPI, cfg: Config) {
     description: 'Create a durable session task with optional parent and prerequisite IDs.',
     parameters: Type.Object({ title: Type.String(), ...fields }),
     async execute(_, p, _s, _u, ctx) {
-      const task = db(ctx).update(p)
+      const task = db(ctx).update({ ...p, ...(current?.() ? { runId: current() } : {}) })
       refresh(ctx)
       return result(JSON.stringify(task))
     },
@@ -77,7 +85,7 @@ export function taskTools(pi: ExtensionAPI, cfg: Config) {
       result: Type.Optional(Type.String()),
     }),
     async execute(_, p, _s, _u, ctx) {
-      const task = db(ctx).update(p)
+      const task = db(ctx).update({ ...p, ...(current?.() ? { runId: current() } : {}) })
       refresh(ctx)
       return result(JSON.stringify(task))
     },

@@ -2739,7 +2739,15 @@ export function AppShell() {
       overflow: "hidden",
       background: "var(--bg)",
     }}>
-      <Lmtp ensure={()=>lmtpSession.current?.()} key={selectedSessionId ?? newSessionDraftKey} session={selectedSessionId} cwd={chatCwd}/>
+      <Lmtp
+        projects={sessionCatalog.map((s) => s.cwd)}
+        linked={selectedSession?.name?.startsWith("[Kanban] ")}
+        refresh={() => setRefreshKey((k) => k + 1)}
+        ensure={() => lmtpSession.current?.()}
+        key={selectedSessionId ?? newSessionDraftKey}
+        session={selectedSessionId}
+        cwd={chatCwd}
+      />
       {/* Mobile overlay backdrop */}
       <div
         className="sidebar-overlay-backdrop"

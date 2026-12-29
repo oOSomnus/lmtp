@@ -7,6 +7,7 @@ import pty
 import select
 import shutil
 import struct
+import sqlite3
 import subprocess
 import tempfile
 import termios
@@ -14,6 +15,10 @@ import time
 
 
 def exercise(root):
+    # Keep the offline fixture independent of the caller's Pi trust settings.
+    for name in list(os.environ):
+        if name.startswith("PI_") or name == "LMTP_CODING_AGENT_DIR":
+            os.environ.pop(name)
     base = Path(__file__).resolve().parents[1]
     home = root / "home"
     project = root / "project"
@@ -74,7 +79,7 @@ def exercise(root):
         send("\r")
         wait_for(lambda: len(messages()) >= 3)
         assert "independent work" in messages()[2]
-        assert "选择数据库".encode() in output
+        wait_for(lambda: "选择数据库".encode() in output)
         send("\x1b")
         send("/questions")
         send("\r")
@@ -124,6 +129,16 @@ def exercise(root):
         records = [json.loads(line) for line in (home / "requests").read_text().splitlines()]
         workers = [r for r in records if "send_message" in r["names"] and "spawn_agent" not in r["names"]]
         assert [r["model"] for r in workers] == ["test", "test", "review"]
+        db = next((home / "kanban").glob("*/kanban.sqlite"))
+        with sqlite3.connect(db) as conn:
+            rows = [json.loads(r[0]) for r in conn.execute("SELECT meta FROM events WHERE meta IS NOT NULL")]
+            assert any(e.get("agent") == "agent-1" and e["kind"] == "assistant" for e in rows), rows
+            assert any(e.get("tool") == "spawn_agent" and e["kind"] == "result" for e in rows), rows
+            jobs = [json.loads(r[0]) for r in conn.execute("SELECT data FROM jobs")]
+            assert len(set(j["sessionId"] for j in jobs)) == 2
+            for j in jobs:
+                public = list((home / "agent/sessions").glob("**/*" + j["sessionId"] + ".jsonl"))
+                assert len(public) == 1 and "lmtp-kanban" in public[0].read_text()
         assert not list(project.iterdir())
         subprocess.run(["git", "init", "-q", "-b", "main"], cwd=project, check=True)
         (home / "hindsight").mkdir(exist_ok=True)

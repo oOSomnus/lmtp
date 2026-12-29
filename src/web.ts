@@ -10,6 +10,13 @@ type Input = {
   text: string
   revision: number
   action: string
+  cwd?: string
+  model?: string
+  branch?: string
+  after?: number
+  before?: number
+  limit?: number
+  offset?: number
   role: string
   isolation: string
   answers: { selected: string[]; custom?: string }[]
@@ -52,11 +59,18 @@ export async function dispatch(session: string, name: string, input: Input) {
   if (!handler) throw Error('Open an active LMTP session with this extension enabled.')
   return (await handler(input)) ?? null
 }
-export async function resources(cwd: string) {
+let routed = false
+export async function resources(cwd: string, trusted?: (target: string) => boolean) {
   const { plugins } = await import('./plugins.js')
   const cfg = configuration()
+  // Next runs the agents in a different process from the CLI launcher.
+  if (cfg.compaction === 'billion' && !routed && process.env.LMTP_WEB_MODULE) {
+    routed = true
+    const { routeBiliDiagnostics } = await import('./terminal.js')
+    console.error = routeBiliDiagnostics(join(dir('bili'), 'diagnostics.log'), console.error)
+  }
   const state = workspace(cwd)
-  const factories = await plugins(cfg, false, state)
+  const factories = await plugins(cfg, false, state, trusted)
   return {
     state,
     skills: [dir('agent', 'skills'), join(state, 'skills')],
@@ -66,7 +80,7 @@ export async function resources(cwd: string) {
         enabled.add(pi)
         if (ext.name === 'Settings') expose(pi, 'git', (ctx, input) => gitPanel(ctx.cwd, input))
         if (ext.name === 'Settings')
-          expose(pi, 'settings', (_, input) => {
+          expose(pi, 'settings', (ctx, input) => {
             const key = input.action
             if (key === 'max') {
               const max = Number(input.text)
@@ -87,6 +101,7 @@ export async function resources(cwd: string) {
               teamKit,
               max: subagents.max,
               model: subagents.model,
+              models: ctx.modelRegistry.getAvailable().map((m) => m.provider + '/' + m.id),
             }
           })
         return ext.factory(pi)

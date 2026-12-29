@@ -77,6 +77,7 @@ export const defaults = {
     default: { type: 'percent', value: 30 } as Threshold,
     models: {} as Record<string, Threshold>,
   },
+  runtime: { strategy: 'auto', maxCost: 0, maxSeconds: 0, hardLimit: false },
   subagents: {
     enabled: true,
     model: '',
@@ -105,7 +106,7 @@ export function configuration() {
   delete cfg.compressionPercent
   // Migrate the previous unconfigured Brave default without changing explicit choices.
   if (cfg.search.engine === 'brave' && !cfg.search.apiKey && !cfg.search.effort) cfg.search.engine = 'searxng'
-  for (const k of ['search', 'subagents', 'memory', 'dreaming'] as const)
+  for (const k of ['runtime', 'search', 'subagents', 'memory', 'dreaming'] as const)
     Object.assign(cfg, { [k]: { ...defaults[k], ...cfg[k] } })
   return cfg
 }

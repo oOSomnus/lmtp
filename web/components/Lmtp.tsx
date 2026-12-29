@@ -1,5 +1,17 @@
 'use client'
 import { useState, useRef, useEffect, useCallback, type ReactNode } from 'react'
+import { Kanban } from './Kanban'
+import {
+  RuntimePanel,
+  Compose,
+  Questions,
+  post,
+  duration,
+  type Q,
+  type Data,
+  type T,
+  type Input,
+} from './LmtpForms'
 import { useI18n } from '@/hooks/useI18n'
 
 const tabs = ['board', 'agents', 'tasks', 'questions', 'loops', 'memory', 'git', 'settings'] as const
@@ -14,66 +26,28 @@ const icons = [
   'M6 8v8m0-3q12 0 12-5M3 5a3 3 0 1 0 6 0 3 3 0 1 0-6 0m12 0a3 3 0 1 0 6 0 3 3 0 1 0-6 0M3 19a3 3 0 1 0 6 0 3 3 0 1 0-6 0',
   'M3 6h4m4 0h10M3 12h10m4 0h4M3 18h4m4 0h10M7 4h4v4H7zm6 6h4v4h-4zm-6 6h4v4H7z',
 ]
-type Q = {
-  question: string
-  type: string
-  options?: { label: string; description?: string; recommended?: boolean }[]
-}
-type Job = { id: string; prompt: string; branch: string; status: string; revision: number; updated: number }
-type Mail = { id: number; job: string; kind: string; body: string; unread: number; questions?: Q[] }
-type Data = {
-  files: { path: string; index: string; worktree: string }[]
-  branches: string[]
-  tree: string
-  jobs: Job[]
-  mail: Mail[]
-  events: string[]
-  branch: string
-  agents: {
-    id: string
-    role: string
-    status: string
-    prompt: string
-    output: string
-    model: string
-    cwd: string
-    isolation: string
-    live: boolean
-    activity?: string[]
-    task_id?: string
-    file?: string
-  }[]
-  tasks: {
-    id: string
-    title: string
-    status: string
-    depends: string[]
-    progress: string
-    result: string
-    owner: string
-  }[]
-  roles: string[]
-}
 type Batch = { id: string; questions: Q[] }
-type Loop = { id: string; prompt: string; interval: string; status: string; runs: number; note: string }
-type Input = Record<string, unknown>
-
-type T = ReturnType<typeof useI18n>['t']
-async function post(url: string, body: Input) {
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  })
-  const json = await res.json()
-  if (!res.ok || json.error) throw Error(json.error || res.statusText)
-  return json
+type Loop = {
+  due: number
+  history?: { time: number; failed: boolean }[]
+  id: string
+  prompt: string
+  interval: string
+  status: string
+  runs: number
+  note: string
 }
 export function Lmtp({
   session,
   cwd,
   ensure,
+  projects,
+  linked,
+  refresh,
 }: {
+  projects: string[]
+  linked?: boolean
+  refresh: () => void
   ensure: () => Promise<string | null | undefined> | undefined
   session?: string
   cwd?: string | null
@@ -94,9 +68,24 @@ export function Lmtp({
   const [draft, setDraft] = useState('')
   const [error, setError] = useState('')
   const creating = useRef(false)
+  const [starter, start] = useState('')
+  async function openProject(path: string) {
+    if (creating.current) return
+    creating.current = true
+    try {
+      const result = await post('/api/agent/new', { cwd: path, type: 'ensure_session' })
+      setDraft(result.sessionId)
+      start(path)
+      setError('')
+    } catch (e) {
+      setError(String(e))
+    } finally {
+      creating.current = false
+    }
+  }
   async function open(key: Tab) {
     setTab(key)
-    dialog.current?.showModal()
+    if (!dialog.current?.open) dialog.current?.show()
     if (!session && !draft && cwd && !creating.current) {
       creating.current = true
       setError('')
@@ -111,13 +100,36 @@ export function Lmtp({
       }
     }
   }
+  useEffect(() => {
+    if (linked || (cwd && location.hash.startsWith('#kanban='))) void open('board')
+  }, [linked, cwd])
+  useEffect(() => {
+    if (!tab) return
+    const escape = (e: KeyboardEvent) => {
+      if (
+        e.key === 'Escape' &&
+        !e.defaultPrevented &&
+        !e.isComposing &&
+        (dialog.current?.contains(e.target as Node) ||
+          e.target === document.body ||
+          (e.target as Element)?.closest?.('.lm-rail'))
+      ) {
+        e.preventDefault()
+        dialog.current?.close()
+      }
+    }
+    document.addEventListener('keydown', escape, true)
+    return () => document.removeEventListener('keydown', escape, true)
+  }, [tab])
   const nav = tabs.map((key, i) => (
     <button
       key={key}
       title={labels[i]}
       aria-label={labels[i]}
       aria-pressed={tab === key}
-      onClick={() => open(key)}
+      onClick={(e) =>
+        tab === key && e.currentTarget.closest('.lm-rail') ? dialog.current?.close() : open(key)
+      }
     >
       <svg
         viewBox="0 0 24 24"
@@ -140,11 +152,42 @@ export function Lmtp({
         <strong>LM</strong>
         {nav}
       </nav>
-      <dialog className="lm" ref={dialog} onClose={() => setTab(null)}>
+      <dialog
+        className="lm"
+        aria-label={tab ? labels[tabs.indexOf(tab)] : 'LMTP'}
+        ref={dialog}
+        onClose={() => {
+          setTab(null)
+          if (location.hash.startsWith('#kanban='))
+            history.replaceState(history.state, '', location.pathname + location.search)
+        }}
+      >
         {tab && (
           <>
+            <div
+              className="lm-grip"
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="LMTP"
+              tabIndex={0}
+              onKeyDown={(e) => {
+                if (['ArrowLeft', 'ArrowRight'].includes(e.key)) {
+                  e.preventDefault()
+                  const el = dialog.current!
+                  el.style.setProperty(
+                    '--lm-width',
+                    el.offsetWidth + (e.key === 'ArrowLeft' ? 40 : -40) + 'px',
+                  )
+                }
+              }}
+              onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
+              onPointerMove={(e) => {
+                if (e.currentTarget.hasPointerCapture(e.pointerId))
+                  dialog.current?.style.setProperty('--lm-width', window.innerWidth - e.clientX + 'px')
+              }}
+            />
             <header>
-              <b>LMTP</b>
+              <b>{tab ? labels[tabs.indexOf(tab)] : 'LMTP'}</b>
               <span dir="ltr">{cwd}</span>
               <button onClick={() => dialog.current?.close()} aria-label={t('lmtp.Close')}>
                 ×
@@ -152,12 +195,36 @@ export function Lmtp({
             </header>
             <nav>{nav}</nav>
             <main>
-              {!cwd ? (
-                t('lmtp.Selectaprojectfirst')
+              {!cwd && !starter ? (
+                <form
+                  className="lm-row"
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    void openProject(String(new FormData(e.currentTarget).get('path')))
+                  }}
+                >
+                  <input name="path" required list="lm-project-list" placeholder={t('lmtp.Project')} />
+                  <datalist id="lm-project-list">
+                    {[...new Set(projects)].map((path) => (
+                      <option key={path}>{path}</option>
+                    ))}
+                  </datalist>
+                  <button>{t('lmtp.Project')}</button>
+                  {error && <p role="alert">{error}</p>}
+                </form>
               ) : error ? (
                 <p role="alert">{error}</p>
               ) : session || draft ? (
-                <Pane key={tab + (session || draft)} session={session || draft} tab={tab} t={t} />
+                <Pane
+                  cwd={cwd || starter}
+                  projects={projects}
+                  linked={linked}
+                  refresh={refresh}
+                  key={tab + (session || draft)}
+                  session={session || draft}
+                  tab={tab}
+                  t={t}
+                />
               ) : (
                 t('lmtp.Opening')
               )}
@@ -168,12 +235,28 @@ export function Lmtp({
     </>
   )
 }
-function Pane({ session, tab, t }: { session: string; tab: Tab; t: T }) {
+function Pane({
+  session,
+  tab,
+  t,
+  cwd,
+  projects,
+  linked,
+  refresh,
+}: {
+  session: string
+  tab: Tab
+  t: T
+  cwd: string
+  projects: string[]
+  linked?: boolean
+  refresh: () => void
+}) {
   const [data, setData] = useState<unknown>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const [id, choose] = useState('')
-  const [mode, setMode] = useState('board')
+  const [filter, search] = useState(''),
+    [saved, save] = useState('')
   const lock = useRef(false)
   const generation = useRef(0)
   const run = useCallback(
@@ -190,6 +273,7 @@ function Pane({ session, tab, t }: { session: string; tab: Tab; t: T }) {
         })
         if (request !== generation.current) return false
         setData(result.data)
+        if (input.action && !poll) save(t('lmtp.Saved'))
         setError('')
         return true
       } catch (e) {
@@ -203,36 +287,16 @@ function Pane({ session, tab, t }: { session: string; tab: Tab; t: T }) {
     [session, tab],
   )
   useEffect(() => {
-    if (tab === 'memory') return
-    void run({ id })
+    if (tab === 'memory' || tab === 'board') return
+    void run({})
     if (tab === 'settings' || tab === 'git') return
     const handle = setInterval(() => {
-      if (!document.hidden) void run({ id }, true)
+      if (!document.hidden) void run({}, true)
     }, 2500)
     return () => clearInterval(handle)
-  }, [run, id, tab])
+  }, [run, tab])
   const d = data as Data
-  const job = d?.jobs?.find((j) => j.id === id)
-  const thread = d?.mail?.filter((m) => m.job === id)
   const send = t('lmtp.Send')
-  function card(j: Job) {
-    return (
-      <button
-        className="lm-card"
-        key={j.id}
-        onClick={() => {
-          choose(j.id)
-          void run({ action: 'read', id: j.id })
-        }}
-      >
-        <small>
-          {j.status} · {j.branch.replace('refs/heads/', '')}
-        </small>
-        <strong>{j.prompt}</strong>
-        <small>{new Date(j.updated).toLocaleString()}</small>
-      </button>
-    )
-  }
   const fields: Record<string, string> = {
     gortex: t('lmtp.Codeindex'),
     askUser: t('lmtp.Questions'),
@@ -244,152 +308,11 @@ function Pane({ session, tab, t }: { session: string; tab: Tab; t: T }) {
     model: t('lmtp.Defaultagentmodel'),
   }
   let view: ReactNode
+  if (tab === 'board') return <Kanban {...{ cwd, session, projects, linked, refresh, t }} />
   if (tab === 'memory') view = <Memory session={session} t={t} />
   else if (!data)
     view = error ? <button onClick={() => run({})}>{t('lmtp.Retry')}</button> : t('lmtp.Loading')
-  else if (tab === 'board') {
-    const groups = [
-      ['Queued', 'Paused'],
-      ['Planning', 'Working', 'Reviewing'],
-      ['Waiting reply'],
-      ['Completed'],
-      ['Failed', 'Cancelled'],
-    ]
-    view = (
-      <>
-        <div className="lm-row">
-          {['board', 'list', 'inbox'].map((m, i) => (
-            <button
-              key={m}
-              aria-pressed={mode === m && !job}
-              onClick={() => {
-                choose('')
-                setMode(m)
-              }}
-            >
-              {
-                [
-                  t('lmtp.Board'),
-                  t('lmtp.List'),
-                  t('lmtp.Inbox') + ' ' + d.mail.filter((m) => m.unread).length,
-                ][i]
-              }
-            </button>
-          ))}
-          <small>{d.branch.replace('refs/heads/', '')}</small>
-        </div>
-        {job ? (
-          <article>
-            <h2>{job.prompt}</h2>
-            <small>
-              {job.status} · {job.branch}
-            </small>
-            {thread
-              ?.slice()
-              .reverse()
-              .map((m) => (
-                <section key={m.id}>
-                  <b>{m.kind}</b>
-                  <pre>{m.body}</pre>
-                </section>
-              ))}
-            {job.status === 'Waiting reply' && thread?.[0]?.questions ? (
-              <Questions
-                questions={thread[0].questions}
-                t={t}
-                onAnswer={(answers) =>
-                  run({ action: 'reply', text: JSON.stringify(answers), id, revision: job.revision })
-                }
-              />
-            ) : (
-              <Compose
-                label={t('lmtp.Reply')}
-                send={(text) => run({ action: 'reply', id, text, revision: job.revision })}
-              />
-            )}
-            {['Failed', 'Cancelled'].includes(job.status) ? (
-              <button
-                onClick={() =>
-                  run({
-                    action: 'reply',
-                    id,
-                    text: 'Retry the original request after checking saved work.',
-                    revision: job.revision,
-                  })
-                }
-              >
-                {t('lmtp.Retry')}
-              </button>
-            ) : (
-              job.status !== 'Completed' && (
-                <button
-                  onClick={() =>
-                    confirm(t('lmtp.CancelthisjobChangeswillremain')) && run({ action: 'cancel', id })
-                  }
-                >
-                  {t('lmtp.Canceljob')}
-                </button>
-              )
-            )}
-            <details>
-              <summary>{t('lmtp.Activity')}</summary>
-              <pre>{d.events.join('\n')}</pre>
-            </details>
-          </article>
-        ) : (
-          <>
-            <Compose
-              label={send}
-              placeholder={t('lmtp.Describeanewrequest')}
-              send={(text) => run({ action: 'send', text })}
-            />
-            {mode === 'board' ? (
-              <div className="lm-board">
-                {groups.map((g, i) => {
-                  const jobs = d.jobs.filter((j) => g.includes(j.status))
-                  return (
-                    <section key={i}>
-                      <b>
-                        {
-                          [
-                            t('lmtp.Queued'),
-                            t('lmtp.Running'),
-                            t('lmtp.Waiting'),
-                            t('lmtp.Completed'),
-                            t('lmtp.Stopped'),
-                          ][i]
-                        }{' '}
-                        · {jobs.length}
-                      </b>
-                      {jobs.map(card)}
-                    </section>
-                  )
-                })}
-              </div>
-            ) : mode === 'list' ? (
-              d.jobs.map(card)
-            ) : (
-              d.mail
-                .filter((m) => m.kind !== 'Reply')
-                .map((m) => (
-                  <button
-                    key={m.id}
-                    className="lm-card"
-                    onClick={() => {
-                      choose(m.job)
-                      void run({ action: 'read', id: m.job })
-                    }}
-                  >
-                    {m.unread ? '● ' : ''}
-                    {m.kind} · {m.body}
-                  </button>
-                ))
-            )}
-          </>
-        )}
-      </>
-    )
-  } else if (tab === 'agents')
+  else if (tab === 'agents')
     view = (
       <>
         <Compose
@@ -408,12 +331,16 @@ function Pane({ session, tab, t }: { session: string; tab: Tab; t: T }) {
             ))}
           </select>
         </Compose>
+        <b>
+          {t('lmtp.Running')} · {d.agents.filter((a) => a.status === 'running').length}/{d.agents.length}
+        </b>
         {d.agents.map((a) => (
           <article key={a.id}>
             <b>
               {a.role} · {a.status}
             </b>
             <small>{[a.id, a.model, a.isolation, a.cwd, a.task_id].filter(Boolean).join(' · ')}</small>
+            {a.started && <small>{duration((a.ended || Date.now()) - a.started)}</small>}
             <p>{a.prompt}</p>
             <pre>{a.output}</pre>
             {!!a.activity?.length && (
@@ -440,28 +367,65 @@ function Pane({ session, tab, t }: { session: string; tab: Tab; t: T }) {
   else if (tab === 'tasks')
     view = (
       <>
+        <RuntimePanel runtime={d.runtime} />
         <Compose label={t('lmtp.Createtask')} send={(text) => run({ action: 'createTask', text })} />
-        {d.tasks.map((a) => (
-          <article key={a.id}>
-            <b>
-              {a.id} · {a.title}
-            </b>
-            <small>
-              {a.owner} {a.depends.join(', ')}
-            </small>
-            <pre>{a.progress || a.result}</pre>
-            <select
-              value={a.status}
-              onChange={(e) => run({ action: 'updateTask', id: a.id, text: e.target.value })}
-            >
-              {['pending', 'running', 'waiting_input', 'blocked', 'completed', 'failed', 'cancelled'].map(
-                (v) => (
+        <div className="lm-row">
+          <progress
+            value={d.tasks.filter((a) => a.status === 'completed').length}
+            max={d.tasks.length || 1}
+          />
+          <select value={filter} onChange={(e) => search(e.target.value)} aria-label={t('lmtp.Status')}>
+            <option value="">
+              {t('lmtp.Tasks')} · {d.tasks.length}
+            </option>
+            {[...new Set(d.tasks.map((a) => a.status))].map((v) => (
+              <option key={v}>{v}</option>
+            ))}
+          </select>
+        </div>
+        {d.tasks
+          .filter((a) => !filter || a.status === filter)
+          .map((a) => (
+            <article key={a.id}>
+              <b>
+                {a.id} · {a.title}
+              </b>
+              <small>
+                {a.owner} {a.depends.length ? ' ← ' + a.depends.join(', ') : ''}{' '}
+                {d.agents.filter((w) => w.task_id === a.id).map((w) => ' · ' + w.role + ' ' + w.status)}
+              </small>
+              <pre>
+                {[
+                  a.goal,
+                  ...(a.acceptance ?? []),
+                  a.progress,
+                  a.summary || a.result,
+                  a.blockedReason,
+                  a.nextAction,
+                  a.evidenceIds?.join(', '),
+                ]
+                  .filter(Boolean)
+                  .join('\n')}
+              </pre>
+              <select
+                value={a.status}
+                onChange={(e) => run({ action: 'updateTask', id: a.id, text: e.target.value })}
+              >
+                {[
+                  'pending',
+                  'running',
+                  'waiting_input',
+                  'awaiting_review',
+                  'blocked',
+                  'completed',
+                  'failed',
+                  'cancelled',
+                ].map((v) => (
                   <option key={v}>{v}</option>
-                ),
-              )}
-            </select>
-          </article>
-        ))}
+                ))}
+              </select>
+            </article>
+          ))}
       </>
     )
   else if (tab === 'questions')
@@ -469,6 +433,7 @@ function Pane({ session, tab, t }: { session: string; tab: Tab; t: T }) {
       ? (data as Batch[]).map((b) => (
           <Questions
             key={b.id}
+            batchId={session + ':' + b.id}
             t={t}
             questions={b.questions}
             onAnswer={(answers) => run({ action: 'answer', id: b.id, answers })}
@@ -491,6 +456,26 @@ function Pane({ session, tab, t }: { session: string; tab: Tab; t: T }) {
             <small>
               {l.status} · {l.runs} {l.note}
             </small>
+            {l.status === 'active' && (
+              <small>
+                {t('lmtp.NextRun')} · {new Date(l.due).toLocaleString()}
+              </small>
+            )}
+            {!!l.history?.length && (
+              <details>
+                <summary>
+                  {t('lmtp.LastRun')} · {new Date(l.history.at(-1)!.time).toLocaleString()}
+                </summary>
+                {l.history
+                  .slice()
+                  .reverse()
+                  .map((h) => (
+                    <div key={h.time}>
+                      {h.failed ? '✗' : '✓'} {new Date(h.time).toLocaleString()}
+                    </div>
+                  ))}
+              </details>
+            )}
             {['paused', 'active'].includes(l.status) &&
               [l.status === 'paused' ? 'resume' : 'pause', 'cancel'].map((action) => (
                 <button key={action} onClick={() => run({ action, id: l.id })}>
@@ -507,8 +492,14 @@ function Pane({ session, tab, t }: { session: string; tab: Tab; t: T }) {
         <div className="lm-row">
           <b>{d.branch || 'HEAD'}</b>
           <button onClick={() => run({})}>{t('lmtp.Refresh')}</button>
+          <input
+            type="search"
+            value={filter}
+            onChange={(e) => search(e.target.value)}
+            placeholder={t('lmtp.BranchFilter')}
+          />
           {d.branches
-            .filter((b) => b !== d.branch)
+            .filter((b) => b !== d.branch && b.includes(filter))
             .map((b) => (
               <button
                 key={b}
@@ -519,20 +510,39 @@ function Pane({ session, tab, t }: { session: string; tab: Tab; t: T }) {
             ))}
         </div>
         <Compose label={t('lmtp.Newbranch')} send={(text) => run({ action: 'branch', text })} />
-        {d.files.map((f) => (
-          <section className="lm-row" key={f.path}>
-            <code>
-              {f.index}
-              {f.worktree} {f.path}
-            </code>
-            {f.worktree !== ' ' && (
-              <button onClick={() => run({ action: 'stage', id: f.path })}>{t('lmtp.Stage')}</button>
-            )}
-            {f.index !== ' ' && f.index !== '?' && (
-              <button onClick={() => run({ action: 'unstage', id: f.path })}>{t('lmtp.Unstage')}</button>
-            )}
-          </section>
-        ))}
+        <small>{t('lmtp.SharedDiff')}</small>
+        <b>
+          {t('lmtp.Files')} · {d.files.length}
+        </b>
+        {d.files
+          .slice()
+          .sort((a, b) => a.index.localeCompare(b.index))
+          .map((f) => (
+            <section className="lm-row" key={f.path}>
+              <code>
+                {f.index}
+                {f.worktree} {f.path}
+              </code>
+              {f.worktree !== ' ' && f.index !== '?' && (
+                <button onClick={() => run({ action: 'diff', id: f.path })}>Diff</button>
+              )}
+              {f.index !== ' ' && f.index !== '?' && (
+                <button onClick={() => run({ action: 'cached', id: f.path })}>Staged diff</button>
+              )}
+              {d.preview?.path === f.path && (
+                <pre>
+                  {d.preview.patch}
+                  {d.preview.truncated ? '…' : ''}
+                </pre>
+              )}
+              {f.worktree !== ' ' && (
+                <button onClick={() => run({ action: 'stage', id: f.path })}>{t('lmtp.Stage')}</button>
+              )}
+              {f.index !== ' ' && f.index !== '?' && (
+                <button onClick={() => run({ action: 'unstage', id: f.path })}>{t('lmtp.Unstage')}</button>
+              )}
+            </section>
+          ))}
         {d.files.some((f) => f.index !== ' ' && f.index !== '?') && (
           <Compose
             label={t('lmtp.Commitstaged')}
@@ -549,115 +559,52 @@ function Pane({ session, tab, t }: { session: string; tab: Tab; t: T }) {
     view = (
       <article>
         <p>{t('lmtp.Uselmtpsettingsinchatformodelsr')}</p>
-        {Object.entries(data).map(([key, value]) => (
-          <section className="lm-row" key={key}>
-            <b>{fields[key]}</b>
-            {typeof value === 'boolean' ? (
-              <input
-                type="checkbox"
-                aria-label={fields[key]}
-                checked={value}
-                onChange={(e) => run({ action: key, text: String(e.target.checked) })}
-              />
-            ) : (
-              <Compose
-                label={t('lmtp.Save')}
-                placeholder={fields[key]}
-                initial={String(value)}
-                send={(text) => run({ action: key, text })}
-              />
-            )}
-          </section>
-        ))}
+        {Object.entries(data)
+          .filter(([key]) => key !== 'models')
+          .map(([key, value]) => (
+            <section className="lm-row" key={key}>
+              <b>{fields[key]}</b>
+              {key === 'model' ? (
+                <select
+                  aria-label={fields[key]}
+                  value={String(value || '')}
+                  onChange={(e) => run({ action: key, text: e.target.value })}
+                >
+                  <option value="">inherit</option>
+                  {[...new Set([String(value || ''), ...d.models])].filter(Boolean).map((m) => (
+                    <option key={m}>{m}</option>
+                  ))}
+                </select>
+              ) : typeof value === 'boolean' ? (
+                <input
+                  type="checkbox"
+                  aria-label={fields[key]}
+                  checked={value}
+                  onChange={(e) => run({ action: key, text: String(e.target.checked) })}
+                />
+              ) : (
+                <Compose
+                  label={t('lmtp.Save')}
+                  placeholder={fields[key]}
+                  initial={String(value)}
+                  send={(text) => run({ action: key, text })}
+                />
+              )}
+            </section>
+          ))}
       </article>
     )
   return (
     <>
       {error && <p role="alert">{error}</p>}
+      {saved && !error && <small role="status">{saved}</small>}
       <fieldset disabled={busy}>{view}</fieldset>
     </>
   )
 }
-function Compose({
-  label,
-  send,
-  placeholder,
-  children,
-  initial,
-}: {
-  label: string
-  send: (text: string, fields: Input) => Promise<boolean>
-  placeholder?: string
-  children?: ReactNode
-  initial?: string
-}) {
-  return (
-    <form
-      className="lm-compose"
-      onSubmit={async (e) => {
-        e.preventDefault()
-        const form = e.currentTarget
-        const { message, ...fields } = Object.fromEntries(new FormData(form))
-        if ((await send(String(message).trim(), fields)) && initial === undefined) form.reset()
-      }}
-    >
-      <textarea
-        rows={initial === undefined ? 2 : 1}
-        name="message"
-        aria-label={placeholder || label}
-        required={initial === undefined}
-        defaultValue={initial}
-        placeholder={placeholder || label}
-      />
-      <div className="lm-row">
-        {children}
-        <button className="lm-primary">{label}</button>
-      </div>
-    </form>
-  )
-}
-function Questions({
-  questions,
-  onAnswer,
-  t,
-}: {
-  questions: Q[]
-  onAnswer: (a: Input[]) => Promise<boolean>
-  t: T
-}) {
-  return (
-    <form
-      onSubmit={(e) => {
-        e.preventDefault()
-        const f = new FormData(e.currentTarget)
-        void onAnswer(
-          questions.map((q, i) => ({
-            question: q.question,
-            selected: f.getAll(String(i)),
-            custom: f.get('text' + i),
-          })),
-        )
-      }}
-    >
-      {questions.map((q, i) => (
-        <article key={i}>
-          <b>{q.question}</b>
-          {(q.type === 'confirm' ? [{ label: 'Yes' }, { label: 'No' }] : q.options || []).map((o) => (
-            <label key={o.label}>
-              <input type={q.type === 'multiple' ? 'checkbox' : 'radio'} value={o.label} name={String(i)} />
-              {o.label} {'description' in o && o.description}
-            </label>
-          ))}
-          <input name={'text' + i} placeholder={t('lmtp.Youranswer')} />
-        </article>
-      ))}
-      <button className="lm-primary">{t('lmtp.Reply')}</button>
-    </form>
-  )
-}
 type Branch = { branch: string; ids: string[]; count: number; deleted: boolean; updated: string }
 function Memory({ session, t }: { session: string; t: T }) {
-  const [info, show] = useState('')
+  const [info, show] = useState<unknown>('')
   const [busy, setBusy] = useState(false)
   const [rows, setRows] = useState<Branch[]>([])
   const [sel, select] = useState<string[]>([])
@@ -687,7 +634,7 @@ function Memory({ session, t }: { session: string; t: T }) {
           } else {
             if (input.action === 'details')
               setDocs({ branch: String(input.id), ids: data.documents.map((d: { id: string }) => d.id) })
-            show(typeof data === 'string' ? data : JSON.stringify(data, null, 2))
+            show(data)
           }
         }
         return true
@@ -790,7 +737,21 @@ function Memory({ session, t }: { session: string; t: T }) {
           </button>
         ))}
       </div>
-      <pre>{busy ? t('lmtp.Loading') : info}</pre>
+      {busy ? t('lmtp.Loading') : <MemoryValue value={info} />}
     </fieldset>
+  )
+}
+
+function MemoryValue({ value }: { value: unknown }) {
+  if (!value || typeof value !== 'object') return <pre>{String(value ?? '')}</pre>
+  return (
+    <div>
+      {Object.entries(value).map(([key, v]) => (
+        <section key={key}>
+          <b>{key}</b>
+          <MemoryValue value={v} />
+        </section>
+      ))}
+    </div>
   )
 }

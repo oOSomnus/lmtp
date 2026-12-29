@@ -725,7 +725,7 @@ test('named built-ins show once on interactive startup and respect quiet mode', 
         registerCommand() {},
         registerTool() {},
         on(event, handler) {
-          if (event === 'session_start') starts.push(handler)
+          if (entry.name === 'Settings' && event === 'session_start') starts.push(handler)
         },
       })
     }
@@ -854,6 +854,7 @@ test('task dependencies, approval, crash recovery and concurrent owners', async 
   assert.equal(resumed.agents()[0].status, 'interrupted')
   resumed.record(a)
   resumed.record({ ...a, output: 'ok', status: 'done', pid: undefined })
+  assert.equal(resumed.get(next.id).status, 'awaiting_review')
   assert.equal(resumed.get(next.id).progress, 'Awaiting review')
   resumed.update({ id: next.id, status: 'completed' })
   assert.equal(resumed.history(next.id).at(-1).status, 'completed')
@@ -1852,4 +1853,59 @@ test('Bili fallback diagnostics stay out of the terminal editor', async () => {
   report('bili-plugin: failed', 42)
   assert.equal(readFileSync(file, 'utf8'), legacy + '\n' + envelope + '\n')
   assert.deepEqual(output, [['bili-plugin: failed', 42]])
+})
+
+test('Global Kanban targets projects, persists one public conversation and pages private-safe events', async () => {
+  const { Boards } = await import('../dist/src/boards.js')
+  const { SessionManager } = await import('@earendil-works/pi-coding-agent')
+  const a = mkdtempSync(join(tmp, 'origin-')),
+    b = mkdtempSync(join(tmp, 'target-'))
+  const agent = join(tmp, 'agent')
+  const env = ['PI_CODING_AGENT_DIR', 'LMTP_CODING_AGENT_DIR']
+  const old = env.map((k) => process.env[k])
+  for (const key of env) process.env[key] = agent
+  const origin = new Boards(a)
+  try {
+    const first = origin.send('first', a),
+      second = origin.send('second', b, 'mock/test')
+    assert.throws(() => origin.send('stale', b, undefined, 'other'), /Branch changed/)
+    assert.notEqual(first.sessionId, second.sessionId)
+    assert.equal(origin.get(second.id).cwd, b)
+    const other = new Boards(b)
+    try {
+      assert.ok(other.jobs().some((j) => j.id === first.id))
+      const board = origin.board(second.id),
+        run = board.claim(second.id)
+      assert.equal(other.board(second.id).claim(second.id), undefined)
+      assert.equal(run.run, 1)
+      for (let i = 0; i < 105; i++)
+        board.record(run, { kind: 'check', agent: 'worker' }, 'test ' + i + ' token=example')
+      const rows = other.board(second.id).trace(second.id)
+      assert.equal(rows.length, 100)
+      assert.ok(rows.every((r) => !r.body.includes('example') && r.agent === 'worker'))
+      const earlier = board.trace(second.id, 0, rows[0].id)
+      assert.equal(earlier.length, 7)
+      assert.equal(board.trace(second.id, earlier.at(-1).id)[0].id, rows[0].id)
+      board.finish(run, 'Waiting reply', { kind: 'Question', body: 'ready?' })
+      other.reply(second.id, 'yes', other.get(second.id).revision)
+      assert.equal(origin.detail(second.id).thread[0].body, 'yes')
+      assert.equal(origin.link(second.id).sessionId, second.sessionId)
+      assert.equal(board.claim(second.id).run, 2)
+      board.record(run, { kind: 'assistant' }, 'stale')
+      assert.ok(!board.events(second.id).includes('stale'))
+      const sessions = await SessionManager.list(b)
+      assert.equal(
+        sessions.filter((s) => s.id === second.sessionId && s.name === '[Kanban] second').length,
+        1,
+      )
+    } finally {
+      other.close()
+    }
+  } finally {
+    origin.close()
+    env.forEach((k, i) => {
+      if (old[i] === undefined) delete process.env[k]
+      else process.env[k] = old[i]
+    })
+  }
 })

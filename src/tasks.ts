@@ -4,6 +4,9 @@ import { dir } from './home.js'
 import { repositoryId, type Tree } from './worktrees.js'
 
 export type Assignment = {
+  optional?: boolean
+  parentRun?: string
+  loop?: string
   id: string
   role: string
   model: string
@@ -16,9 +19,20 @@ export type Assignment = {
   file?: string
   status: string
   output: string
+  started?: number
+  ended?: number
   pid?: number
 }
 export type Task = {
+  runId?: string
+  goal?: string
+  acceptance?: string[]
+  evidenceIds?: string[]
+  artifactIds?: string[]
+  summary?: string
+  nextAction?: string
+  blockedReason?: string
+  required?: boolean
   id: string
   title: string
   parent?: string
@@ -28,7 +42,16 @@ export type Task = {
   progress?: string
   result?: string
 }
-export const statuses = ['pending', 'running', 'waiting_input', 'blocked', 'completed', 'failed', 'cancelled']
+export const statuses = [
+  'pending',
+  'running',
+  'waiting_input',
+  'awaiting_review',
+  'blocked',
+  'completed',
+  'failed',
+  'cancelled',
+]
 export class Tasks {
   db: DatabaseSync
   constructor(cwd: string, session: string) {
@@ -36,9 +59,22 @@ export class Tasks {
       join(dir('tasks', repositoryId(cwd)), session.replace(/[^a-z0-9-]/gi, '_') + '.sqlite'),
     )
     this.db.exec(`PRAGMA busy_timeout=3000;
+ CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,parent TEXT,entry TEXT,job TEXT,loop TEXT,agent TEXT,task TEXT,started INTEGER,pid INTEGER,status TEXT,ended INTEGER,tokens INTEGER DEFAULT 0,cached INTEGER DEFAULT 0,cost REAL DEFAULT 0);
+ CREATE INDEX IF NOT EXISTS run_status ON runs(status);
+ CREATE TABLE IF NOT EXISTS checkpoints(run TEXT PRIMARY KEY, time INTEGER, data TEXT);
+ CREATE TABLE IF NOT EXISTS file_versions(id TEXT PRIMARY KEY,path TEXT,stamp TEXT);
+ CREATE TABLE IF NOT EXISTS evidence(id TEXT PRIMARY KEY,run TEXT,time INTEGER,name TEXT,status TEXT,ms INTEGER);
  CREATE TABLE IF NOT EXISTS items(id TEXT PRIMARY KEY, data TEXT);
  CREATE TABLE IF NOT EXISTS events(id TEXT, time INTEGER, data TEXT);
  CREATE TABLE IF NOT EXISTS agents(id TEXT PRIMARY KEY, data TEXT);`)
+    for (const r of this.db.prepare("SELECT DISTINCT pid FROM runs WHERE status='running'").all()) {
+      try {
+        process.kill(Number(r.pid), 0)
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'ESRCH')
+          this.db.prepare("UPDATE runs SET status='interrupted' WHERE pid=? AND status='running'").run(r.pid)
+      }
+    }
     for (const a of this.agents()) {
       if (!a.pid) continue
       try {
@@ -168,7 +204,7 @@ export class Tasks {
         } else if (t.owner === a.id && t.status === 'running') {
           this.save({
             ...t,
-            status: a.status === 'failed' ? 'failed' : 'blocked',
+            status: a.status === 'failed' ? 'failed' : a.status === 'done' ? 'awaiting_review' : 'blocked',
             progress: a.status === 'done' ? 'Awaiting review' : a.status,
             result: a.output,
           })

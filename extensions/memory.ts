@@ -136,7 +136,12 @@ async function recall(
     .slice(0, limit)
     .map(({ id, text, type, tags }) => ({ id, text, type, scope: b.origin(tags![0]) }))
 }
-export function memory(pi: ExtensionAPI, cfg: Config, child: boolean | 'tree' = false) {
+export function memory(
+  pi: ExtensionAPI,
+  cfg: Config,
+  child: boolean | 'tree' = false,
+  activity?: import('../src/session-data.js').Activity,
+) {
   if (child === true) return
   let start: string | undefined
   const tools = ['memory_save', 'memory_search', 'memory_reflect', 'memory_branch']
@@ -161,6 +166,8 @@ export function memory(pi: ExtensionAPI, cfg: Config, child: boolean | 'tree' = 
     toggle(ctx)
     if (scope(ctx)) settings()
   })
+  // Coalesce concurrent identical searches only. Explicit later reads stay fresh.
+  const searches = new Map<string, ReturnType<typeof recall>>()
   let warned = false
   pi.on('before_agent_start', async (e, ctx) => {
     const r = scope(ctx)
@@ -182,6 +189,7 @@ export function memory(pi: ExtensionAPI, cfg: Config, child: boolean | 'tree' = 
         ),
       ])
       if (scope(ctx)?.local !== r.local) return
+      if (activity) activity.recall = notes.length
       warned = false
       return {
         systemPrompt:
@@ -225,7 +233,16 @@ export function memory(pi: ExtensionAPI, cfg: Config, child: boolean | 'tree' = 
     }),
     async execute(_, p, signal, _u, ctx) {
       const b = await current(ctx)
-      const notes = await recall(b, p.query, 10, signal, child ? undefined : p.branch, child ? false : p.all)
+      const key = JSON.stringify([b.r.local, p.query, p.branch, p.all])
+      let search = searches.get(key)
+      if (!search) {
+        search = recall(b, p.query, 10, signal, child ? undefined : p.branch, child ? false : p.all).finally(
+          () => searches.delete(key),
+        )
+        searches.set(key, search)
+      }
+      const notes = await search
+      signal?.throwIfAborted()
       if (scope(ctx)?.local !== b.r.local) throw Error('Branch changed')
       return result(JSON.stringify(notes))
     },

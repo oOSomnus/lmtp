@@ -18,6 +18,7 @@ type Job = Spec & {
   runs: number
   errors: number
   status: 'active' | 'paused' | 'cancelled' | 'completed'
+  history?: { time: number; failed: boolean }[]
   note?: string
 }
 export function period(value: string) {
@@ -31,7 +32,7 @@ export function period(value: string) {
 export function loop(pi: ExtensionAPI, activity: Activity) {
   const store = records<Job>('loops')
   let ctx: ExtensionContext | undefined, timer: NodeJS.Timeout | undefined
-  const watchers = new Map<string, string>()
+
   const find = (id: string) => {
     const j = store.all().find((j) => j.id === id)
     if (!j) throw Error('Unknown loop ' + id)
@@ -118,6 +119,7 @@ export function loop(pi: ExtensionAPI, activity: Activity) {
     const j = find(activity.loop)
     activity.loop = undefined
     if (j.status !== 'active') return
+    j.history = [...(j.history || []), { time: Date.now(), failed }].slice(-30)
     j.errors = failed ? j.errors + 1 : 0
     if (j.max_runs && j.runs >= j.max_runs) {
       j.status = 'completed'
@@ -142,7 +144,7 @@ export function loop(pi: ExtensionAPI, activity: Activity) {
     timer = undefined
     ctx = undefined
     activity.loop = undefined
-    watchers.clear()
+
     for (const j of store.all()) if (j.status === 'active') change('pause', j.id, 'Session closed')
     store.close()
   })
@@ -151,15 +153,9 @@ export function loop(pi: ExtensionAPI, activity: Activity) {
     finish(last?.role === 'assistant' && ['error', 'aborted'].includes(last.stopReason))
   })
   // Worker events already wake Pi. A worker created in a loop can advance its next check.
-  pi.on('tool_result', (e) => {
-    if (activity.loop && e.toolName === 'spawn_agent' && !e.isError) {
-      const text = e.content.find((c) => c.type === 'text')?.text
-      if (text) watchers.set(text.split(' ')[0], activity.loop)
-    }
-  })
   pi.on('before_agent_start', (e) => {
     if (e.messageType !== 'custom' || e.message.customType !== 'lmtp-agent') return
-    const id = watchers.get(String(e.message.content).split(':')[0])
+    const id = (e.message.details as { loop?: string } | undefined)?.loop
     if (id && !activity.waiting.has(id) && find(id).status === 'active') {
       const job = find(id)
       job.due = Date.now() + job.ms

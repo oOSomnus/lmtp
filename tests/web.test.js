@@ -33,6 +33,7 @@ test('Git stages literal paths and refuses a stale staged snapshot', async () =>
   writeFileSync(join(cwd, 'x.txt'), 'second')
   const state = await gitPanel(cwd, { action: 'stage', id: file })
   assert.equal(git('diff', '--cached', '--name-only').trim(), file)
+  assert.match((await gitPanel(cwd, { action: 'cached', id: file })).preview.patch, /\+first/)
   await gitPanel(cwd, { action: 'stage', id: 'x.txt' })
   await assert.rejects(gitPanel(cwd, { action: 'commit', id: state.tree, text: 'Stale' }), /Review staged/)
   await gitPanel(cwd, { action: 'unstage', id: file })
@@ -112,4 +113,110 @@ test('web sessions isolate projects, persist questions and resume pending loops 
   await assert.rejects(dispatch('first', 'questions', reply), /expired/)
   assert.equal(restored.messages.length, 1)
   await restored.close()
+})
+
+test('Kanban uses the resolved target for trust and releases the runtime on every switch', async () => {
+  const { ProjectTrustStore } = await import('@earendil-works/pi-coding-agent')
+  const { Board } = await import('../dist/src/kanban.js')
+  const source = repo('trusted-origin'),
+    target = repo('other-target')
+  const store = new ProjectTrustStore(join(process.env.LMTP_HOME, 'agent'))
+  const db = new Board(target),
+    j = db.send('protected', { sessionId: 'fixture' })
+  db.cancel(j.id)
+  const revision = db.get(j.id).revision
+  db.db.close()
+  store.set(target, false)
+  const factory = (await resources(source)).factories.find((f) => f.name === 'Kanban')
+  for (const reason of ['new', 'resume', 'fork']) {
+    const events = {},
+      id = 'test-' + reason
+    const pi = {
+      on(name, fn) {
+        ;(events[name] ??= []).push(fn)
+      },
+      registerCommand() {},
+    }
+    await factory.factory(pi)
+    const ctx = {
+      cwd: source,
+      mode: 'rpc',
+      sessionManager: { getSessionId: () => id, getEntries: () => [] },
+      modelRegistry: { getAvailable: () => [] },
+      ui: { setStatus() {}, notify() {} },
+    }
+    for (const fn of events.session_start) await fn({}, ctx)
+    const call = (args) => dispatch(id, 'board', args)
+    store.set(source, false)
+    await assert.rejects(call({ action: 'send', text: 'implicit' }), /project trust/)
+    store.set(source, true)
+    await assert.rejects(call({ action: 'send', text: 'explicit', cwd: target }), /project trust/)
+    for (const action of ['reply', 'retry'])
+      await assert.rejects(call({ action, id: j.id, cwd: source, text: 'resume', revision }), /project trust/)
+    const result = await call({ id: j.id })
+    assert.equal(result.jobs.find((job) => job.id === j.id).revision, revision)
+    for (const fn of events.session_shutdown) await fn({ reason }, ctx)
+    await assert.rejects(call({}), /active LMTP/)
+  }
+})
+test('Kanban separates test commands from references to test files', async () => {
+  const { isCheck } = await import('../dist/src/kanban.js')
+  for (const cmd of [
+    'cd repo && npm run test:web',
+    'env -i PATH="$PATH" HOME="$HOME" npm run test:terminal',
+    'npm test && npm run build:web',
+    'npx tsc --noEmit',
+  ])
+    assert.ok(isCheck(cmd), cmd)
+  for (const cmd of [
+    'git diff -- tests/core.test.js',
+    'sed -n 1,30p tests/web.test.js',
+    'rg "test|build" src',
+  ])
+    assert.ok(!isCheck(cmd), cmd)
+})
+
+test('Kanban read-only connections tolerate a short exclusive writer lock', async () => {
+  const { Worker } = await import('node:worker_threads')
+  const { once } = await import('node:events')
+  const { Boards } = await import('../dist/src/boards.js')
+  const { Board } = await import('../dist/src/kanban.js')
+  const { Tasks } = await import('../dist/src/tasks.js')
+  const { repositoryId } = await import('../dist/src/worktrees.js')
+  const origin = repo('lock-origin'),
+    target = repo('lock-target')
+  const board = new Board(target)
+  const id = board.send('lock', { sessionId: 'lock-test' }).id
+  const job = board.claim(id)
+  board.update(id, { operatorId: 'fixture' })
+  board.finish(job, 'Completed')
+  board.db.close()
+  const tasks = new Tasks(target, 'fixture')
+  tasks.update({ title: 'locked' })
+  tasks.db.close()
+  const repoId = repositoryId(target)
+  async function hold(file) {
+    const worker = new Worker(
+      `
+      const {workerData,parentPort}=require('node:worker_threads')
+      const db=new (require('node:sqlite').DatabaseSync)(workerData)
+      db.exec('BEGIN EXCLUSIVE')
+      parentPort.postMessage('locked')
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,300)
+      db.exec('COMMIT')
+      db.close()
+    `,
+      { eval: true, workerData: file },
+    )
+    await once(worker, 'message')
+  }
+  await hold(join(process.env.LMTP_HOME, 'kanban', repoId, 'kanban.sqlite'))
+  const boards = new Boards(origin)
+  try {
+    assert.ok(boards.jobs().some((j) => j.id === id))
+    await hold(join(process.env.LMTP_HOME, 'tasks', repoId, 'fixture.sqlite'))
+    assert.equal(boards.detail(id).tasks[0].title, 'locked')
+  } finally {
+    boards.close()
+  }
 })

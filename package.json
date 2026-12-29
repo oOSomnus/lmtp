@@ -50,7 +50,10 @@
     "build:web": "node scripts/build-web.mjs",
     "dev:web": "npm run build:cli && node dist/src/cli.js web --dev",
     "test:web": "npm run build:cli && node --test tests/web.test.js",
-    "test:web:e2e": "node tests/web.browser.js"
+    "test:web:e2e": "node tests/web.browser.js",
+    "test:runtime": "npm run build:cli && node --test tests/runtime.test.js",
+    "test:runtime:recovery": "npm run build:cli && node --test --test-name-pattern=recovery tests/runtime.test.js",
+    "benchmark:runtime": "npm run build:cli && LMTP_BENCHMARK=1 node --test tests/runtime.test.js"
   },
   "dependencies": {
     "@earendil-works/pi-ai": "1.12.0",

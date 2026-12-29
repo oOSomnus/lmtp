@@ -1221,7 +1221,7 @@ export class AgentSessionWrapper {
       if (this._alive && !this.closing) await this.afterSessionStart?.();
       this.extensionsBound = true;
       this.ui.rememberCwdWebCards();
-      console.log(`[pi-web] session_start dispatched to extensions for session ${this.inner.sessionId}`);
+      if (process.env.LMTP_WEB_DEV === "1") console.debug(`[pi-web] session_start dispatched to extensions for session ${this.inner.sessionId}`);
     })().catch((err) => {
       this.extensionBindingError = err;
       throw err;

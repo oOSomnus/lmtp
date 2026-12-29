@@ -1,5 +1,6 @@
 import {
   createAgentSession,
+  createBashToolDefinition,
   DefaultResourceLoader,
   SessionManager,
   type ExtensionAPI,
@@ -10,7 +11,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { Type } from 'typebox'
-import { type Board, type Job, type Letter } from '../src/kanban.js'
+import { isCheck, type Board, type Job, type Letter } from '../src/kanban.js'
 import { dir, type Config } from '../src/home.js'
 import { bundle, install, commands, workspace } from '../src/pstack.js'
 import { result } from '../src/common.js'
@@ -31,12 +32,14 @@ export async function operate(
   parentSignal: AbortSignal,
   bili?: ExtensionFactory,
 ): Promise<Letter> {
-  const state = workspace(ctx.cwd)
+  const state = workspace(j.cwd)
   const failure = new AbortController()
   const signal = AbortSignal.any([parentSignal, failure.signal])
-  if (!cfg.pstack || !cfg.subagents.enabled)
-    throw Error('Enable pstack and Subagents in /settings and restart LMTP.')
-  if (!ctx.model) throw Error('Select a model before retrying.')
+  if (!cfg.pstack) throw Error('Enable pstack in /settings and restart LMTP.')
+  const model = j.model
+    ? ctx.modelRegistry.find(j.model.split('/')[0], j.model.slice(j.model.indexOf('/') + 1))
+    : ctx.model
+  if (!model) throw Error('Select a model before retrying.')
   await install()
   signal.throwIfAborted()
   const cwd = j.cwd,
@@ -50,12 +53,101 @@ export async function operate(
   const skill = join(bundle, 'skills', 'poteto-mode')
   board.update(
     j.id,
-    { file: manager.getSessionFile() },
-    'Operator · poteto-mode · ' + ctx.model.provider + '/' + ctx.model.id,
+    { file: manager.getSessionFile(), operatorId: manager.getSessionId() },
+    'Operator · poteto-mode · ' + model.provider + '/' + model.id,
   )
   let letter: Letter | undefined
   let busy = () => false
-  function guard(pi: ExtensionAPI, isolated: boolean) {
+  function guard(pi: ExtensionAPI, isolated: boolean, agent = 'Operator', shellCwd: string | false = cwd) {
+    if (shellCwd)
+      pi.registerTool(
+        createBashToolDefinition(shellCwd, {
+          spawnHook: (input) => {
+            const env = {
+              ...input.env,
+              LMTP_WORKSPACE: state,
+              LMTP_PSTACK: state,
+              LMTP_PSTACK_BUNDLE: bundle,
+            } as NodeJS.ProcessEnv
+            delete env.PI_WEB_PASSWORD
+            return { ...input, env }
+          },
+        }),
+      )
+    const calls = new Map<string, string>()
+    let partial = '',
+      last = 0,
+      message = crypto.randomUUID()
+    pi.on('message_update', (e) => {
+      if (e.assistantMessageEvent.type !== 'text_delta' || signal.aborted) return
+      partial += e.assistantMessageEvent.delta
+      if (Date.now() - last > 600) {
+        board.record(j, { kind: 'stream', agent, call: message }, partial)
+        last = Date.now()
+      }
+    })
+    pi.on('message_end', ({ message: m }, context) => {
+      if (m.role !== 'assistant' || signal.aborted) return
+      const text = m.content
+        .filter((c) => c.type === 'text')
+        .map((c) => c.text)
+        .join('\n')
+      board.record(
+        j,
+        {
+          kind: 'assistant',
+          agent,
+          call: message,
+          tokens: m.usage.totalTokens,
+          cached: m.usage.cacheRead,
+          cost: m.usage.cost.total,
+          context: context.model?.contextWindow,
+          failed: m.stopReason === 'error',
+        },
+        text || m.errorMessage || '',
+      )
+      partial = ''
+      message = crypto.randomUUID()
+    })
+    pi.on('tool_execution_start', (e) => {
+      const a = e.args || {}
+      const summary = String(a.path || a.command || a.title || a.task_id || a.role || a.query || '').slice(
+        0,
+        500,
+      )
+      calls.set(e.toolCallId, summary)
+      board.record(j, { kind: 'start', agent, tool: e.toolName, call: e.toolCallId }, summary)
+    })
+    pi.on('tool_execution_end', (e) => {
+      const summary = calls.get(e.toolCallId) || ''
+      calls.delete(e.toolCallId)
+      const out =
+        e.result?.content
+          ?.filter((c: { type: string }) => c.type === 'text')
+          .map((c: { text: string }) => c.text)
+          .join('\n') || ''
+      const kind = ['edit', 'write', 'worktree_apply'].includes(e.toolName)
+        ? 'file'
+        : e.toolName === 'bash' && isCheck(summary)
+          ? 'check'
+          : 'result'
+      const detail = e.isError
+        ? out.slice(-4000)
+        : kind === 'file'
+          ? e.result?.details?.diff
+          : kind === 'check'
+            ? out.slice(-4000)
+            : e.toolName === 'compress'
+              ? out.match(/^\[Compressed [^\]]+\]/)?.[0]
+              : e.toolName === 'memory_search' && out.trim() === '[]'
+                ? '0 results'
+                : ''
+      board.record(
+        j,
+        { kind, agent, tool: e.toolName, call: e.toolCallId, elapsed: e.durationMs, failed: e.isError },
+        [summary, detail].filter(Boolean).join('\n'),
+      )
+    })
     pi.on('tool_call', async (e) => {
       if (signal.aborted || letter) return { block: true, reason: 'Operator turn closed' }
       if (e.toolName === 'read' && typeof e.input.path === 'string' && e.input.path.endsWith('SKILL.md'))
@@ -78,6 +170,7 @@ export async function operate(
     })
   }
   const activity: Activity = {
+    job: j.id,
     waiting: new Set(),
     board: {
       guard,
@@ -112,7 +205,7 @@ export async function operate(
         )
       }
     })
-    memory(pi, cfg)
+    memory(pi, cfg, false, activity)
     if (cfg.search.enabled) search(pi, cfg.search)
     if (cfg.teamKit) teamKit(pi, state)
     pstack(pi, undefined, true, state)
@@ -120,11 +213,11 @@ export async function operate(
     pi.on('before_agent_start', (e) => ({
       systemPrompt:
         e.systemPrompt +
-        '\nYou are the Poteto Kanban operator. Work asynchronously. Inspect relevant memory, task_list and list_agents before continuing. Never repeat completed work. Select and read matching skills from ' +
+        '\nYou are the Poteto Kanban operator. Work asynchronously. On resumption inspect outstanding tasks, agents and relevant evidence. Treat memory as hints. Avoid repeating completed work. Select and read matching skills from ' +
         bundle +
         '/skills (' +
         [...commands.keys()].join(', ') +
-        ') and available workspace skills. Create tasks and delegate at least one substantive assignment via spawn_agent. Use general for questions, researcher for investigation, architect for design, worker for implementation and reviewer/verifier for checks. Use wait_agent until finished. Review evidence, correct defects and update tasks. Only contact the user for essential unresolved decisions via ask_user, blockers via kanban_finish Assistance, or verified results via kanban_finish Delivery. End the turn immediately after sending. No other text reaches the user. Do not publish, delete, or contact others without authorization.\n' +
+        ') and available workspace skills. Complete simple work directly. Plan, delegate and validate when useful. State verification limits explicitly. Match each assignment to the task owner. Use general for questions, researcher for investigation, architect for design, worker for implementation. Reviewers are read-only and cannot run commands. Use verifier for executable checks. Use shared isolation or explicitly selected non-sensitive snapshot_paths for local changes. Do not inspect parent transcripts for project context. Reuse test evidence unless the inputs changed or a failure needs diagnosis. For extended work state the goal and scope in a public progress update. Read the applicable Poteto leaf skills before applying them. Report a concise status after delegation and after checks, including blockers. When compressing, use the registered tool schema and validation feedback. When blocked on running workers use wait_agent. Review evidence, correct defects and update tasks. Only contact the user for essential unresolved decisions via ask_user, blockers via kanban_finish Assistance, or verified results via kanban_finish Delivery. End the turn immediately after sending. Your visible messages appear in the task conversation. Give short progress updates at significant milestones without exposing private reasoning or secrets. Do not publish, delete, or contact others without authorization.\n' +
         readFileSync(join(skill, 'SKILL.md'), 'utf8'),
     }))
     if (cfg.askUser)
@@ -157,12 +250,12 @@ export async function operate(
         if (letter || busy() || !p.body.trim()) throw Error('Finish all workers and provide one message')
         if (
           p.kind === 'Delivery' &&
-          !activity
+          activity
             .tasks!.db(c)
-            .agents()
-            .some((a) => a.status === 'done')
+            .list()
+            .some((t) => t.required && !['completed', 'cancelled'].includes(t.status))
         )
-          throw Error('Delegate and verify a successful assignment first')
+          throw Error('Resolve required tasks or request assistance first')
         letter = p
         return result('Queued. End turn.')
       },
@@ -182,7 +275,7 @@ export async function operate(
   const { session } = await createAgentSession({
     cwd,
     agentDir,
-    model: ctx.model,
+    model,
     resourceLoader: loader,
     sessionManager: manager,
   })

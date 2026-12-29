@@ -1,3 +1,4 @@
+import { noteFallback } from './runtime.js'
 import { appendFileSync } from 'node:fs'
 import { TuiAltScreen, TuiMainScreen } from '@earendil-works/pi-tui'
 
@@ -20,6 +21,7 @@ export function routeBiliDiagnostics(file: string, report: typeof console.error)
       /^bili-plugin: (legacy id lane|envelope) bail — /.test(message)
     ) {
       try {
+        noteFallback(message)
         appendFileSync(file, message + '\n', { mode: 0o600 })
         return
       } catch {

@@ -20,6 +20,7 @@ export async function plugins(
   cfg: Config,
   showStartup = true,
   state?: string,
+  trusted?: (target: string) => boolean,
 ): Promise<Exclude<InlineExtension, ExtensionFactory>[]> {
   let bili: ExtensionFactory | undefined
   try {
@@ -49,7 +50,7 @@ export async function plugins(
   add(
     'Settings',
     (pi) => {
-      open = settingsExtension(pi, cfg, memory(pi, cfg)!)
+      open = settingsExtension(pi, cfg, memory(pi, cfg, false, activity)!)
       pi.registerCommand('logo', {
         description: 'Preview and save LMTP lettering and colors',
         async handler(_, ctx) {
@@ -73,7 +74,7 @@ export async function plugins(
   add('Subagents', (pi) => {
     subagents(pi, cfg, activity, bili, (ctx) => open?.(ctx, 'Subagents'))
   })
-  add('Kanban', (pi) => kanban(pi, cfg, bili))
+  add('Kanban', (pi) => kanban(pi, cfg, bili, trusted))
   add('Gortex', gortex)
   if (cfg.teamKit) add('TeamKit', (pi) => teamKit(pi, state))
   if (cfg.skillCreator) add('Skill Creator', (pi) => skillCreator(pi, state))

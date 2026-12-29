@@ -33,11 +33,22 @@ export async function gitPanel(
       .update(await git('rev-parse', '--verify', 'HEAD').catch(() => ''))
       .digest('hex')
   const branch = async () => (await git('branch', '--show-current')).trim()
-  if (action === 'stage' || action === 'unstage') {
+  let preview
+  if (action === 'diff' || action === 'cached' || action === 'stage' || action === 'unstage') {
     if (!(await changes()).some((f) => f.path === id)) throw Error('Refresh Git status')
     const path = relative(cwd, resolve(root, id))
     if (path === '..' || path.startsWith('..' + sep) || isAbsolute(path)) throw Error('File outside project')
-    if (action === 'stage') await git('add', '--', path)
+    if (action === 'diff' || action === 'cached') {
+      const patch = await git(
+        'diff',
+        '--no-ext-diff',
+        '--no-textconv',
+        ...(action === 'cached' ? ['--cached'] : []),
+        '--',
+        path,
+      )
+      preview = { path: id, patch: patch.slice(0, 64000), truncated: patch.length > 64000 }
+    } else if (action === 'stage') await git('add', '--', path)
     else if (await git('rev-parse', '--verify', 'HEAD').catch(() => ''))
       await git('restore', '--staged', '--', path)
     else await git('rm', '--cached', '--', path)
@@ -51,6 +62,7 @@ export async function gitPanel(
     else await git('switch', '--no-guess', text)
   }
   return {
+    preview,
     files: await changes(),
     branch: await branch(),
     branches: (await git('branch', '--format=%(refname:short)')).trim().split('\n').filter(Boolean),

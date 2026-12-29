@@ -1,6 +1,9 @@
 import type { InlineExtension } from '@earendil-works/pi-coding-agent'
 interface Runtime {
-  resources(cwd: string): Promise<{ state: string; skills: string[]; factories: InlineExtension[] }>
+  resources(
+    cwd: string,
+    trusted: (target: string) => boolean,
+  ): Promise<{ state: string; skills: string[]; factories: InlineExtension[] }>
   dispatch(session: string, name: string, input: unknown): Promise<unknown>
 }
 export async function runtime(): Promise<Runtime> {

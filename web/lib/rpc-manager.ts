@@ -923,7 +923,7 @@ export async function startRpcSession(
     // Before any wrapper exists: an extension's footer reads the git branch as it is created.
     await prepareGitBranchSource();
     const lmtp = !subagentResources && !chatOnly && !sideChatTools && process.env.LMTP_WEB_MODULE
-      ? await (await runtime()).resources(sessionCwd) : undefined;
+      ? await (await runtime()).resources(sessionCwd, (target) => getProjectTrustStatus(target, agentDir).trusted) : undefined;
     const services = await createAgentSessionServices({
       cwd: sessionCwd,
       agentDir,

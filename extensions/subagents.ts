@@ -23,7 +23,7 @@ import {
   type ExtensionFactory,
 } from '@earendil-works/pi-coding-agent'
 import { Type } from 'typebox'
-import { setTimeout as delay } from 'node:timers/promises'
+import { runtime } from './runtime.js'
 import { dir, type Config } from '../src/home.js'
 import { model, result } from '../src/common.js'
 import { search } from './search.js'
@@ -42,7 +42,13 @@ export function subagents(
   const running = { ...cfg }
   const workers = new Map<string, Worker>()
   const inbox: { id: string; message: string }[] = []
-  const tasks = taskTools(pi, cfg)
+  const tasks = taskTools(pi, cfg, () => activity.run)
+  const snapshot = runtime(pi, activity, cfg.runtime)
+  const active = () => [...workers.values()].filter((w) => ['starting', 'running'].includes(w.status)).length
+  const waiters = new Map<() => void, string[]>()
+  function wake() {
+    for (const resolve of waiters.keys()) resolve()
+  }
   activity.tasks = tasks
   async function deliver(id: string, message: string) {
     const w = get(id)
@@ -62,21 +68,39 @@ export function subagents(
   }
   function notify(w: Worker, message: string) {
     if (workers.get(w.id) !== w) return
-    inbox.push({ id: w.id, message })
+    const waiting = [...waiters.values()].some((ids) => ids.includes(w.id))
+    if (waiting || activity.board) inbox.push({ id: w.id, message })
+    wake()
     if (activity.board)
       return activity.board.progress(w.id + ' · ' + w.role + ' · ' + w.status + ' · ' + message.slice(-500))
+    if (waiting) return
     pi.sendMessage(
-      { customType: 'lmtp-agent', content: w.id + ': ' + message, display: true },
+      {
+        customType: 'lmtp-agent',
+        details: { loop: w.loop, agent: w.id },
+        content: w.id + ': ' + message,
+        display: true,
+      },
       { deliverAs: 'followUp', triggerTurn: true },
     )
   }
   function launch(w: Worker, text: string) {
     const prev = w.status
+    if (prev !== 'starting') {
+      if (active() >= cfg.subagents.max) throw Error('Agent limit reached')
+      activity.board?.slots(active() + 1)
+      for (let i = inbox.length - 1; i >= 0; i--) if (inbox[i].id === w.id) inbox.splice(i, 1)
+      w.parentRun = activity.run
+      w.loop = activity.loop
+    }
+    w.started = Date.now()
+    delete w.ended
     w.status = 'running'
     try {
       persist(w)
     } catch (e) {
       w.status = prev
+      activity.board?.slots(active())
       throw e
     }
     void run(w, text).catch((e) => notify(w, String(e)))
@@ -94,17 +118,21 @@ export function subagents(
       w.output = String(e)
     }
     if (workers.get(w.id) !== w) return
+    w.ended = Date.now()
     w.output = w.output.slice(-12000)
     persist(w)
-    if (w.status === 'failed' && activity.board)
+    activity.board?.slots(active())
+    if (w.status === 'failed' && activity.board && !w.optional)
       return activity.board.fail(w.id + ' · ' + w.role, w.model, w.output)
     notify(w, w.output)
   }
   async function close(w: Worker) {
     workers.delete(w.id)
-    activity.board?.slots(workers.size)
+    wake()
+    activity.board?.slots(active())
     for (let i = inbox.length - 1; i >= 0; i--) if (inbox[i].id === w.id) inbox.splice(i, 1)
     if (w.status === 'running' || w.status === 'starting') w.status = 'interrupted'
+    w.ended ??= Date.now()
     w.pid = undefined
     persist(w)
     if (!w.session) return
@@ -140,18 +168,31 @@ export function subagents(
     effort: Type.Optional(Type.String()),
     isolation: Type.Optional(Type.String()),
     task_id: Type.Optional(Type.String()),
+    optional: Type.Optional(Type.Boolean()),
+    snapshot_paths: Type.Optional(
+      Type.Array(Type.String(), {
+        description:
+          'Explicit repository-relative file list to overlay local changes on HEAD in a worktree. Manual application only.',
+      }),
+    ),
     base_ref: Type.Optional(Type.String()),
   })
   type Spawn = Type.Static<typeof spawnParams>
   async function start(ctx: ExtensionContext, p: Spawn, signal?: AbortSignal, prior?: Assignment) {
     if (!cfg.subagents.enabled) throw Error('Subagents disabled')
-    const role = p.role ?? 'general',
+    const owner = activity.board && p.task_id && !prior ? tasks.db(ctx).get(p.task_id).owner : undefined
+    if (owner === 'verifier' && p.role === 'reviewer')
+      throw Error(
+        'This task calls for a verifier. A readonly reviewer cannot run checks. Use verifier or update the task to describe a static review.',
+      )
+    const role = p.role ?? (owner && roles(cfg).has(owner) ? owner : 'general'),
       profile = roles(cfg).get(role)
     if (!profile) throw Error('Unknown role ' + role)
     const isolation = p.isolation ?? profile.isolation ?? cfg.subagents.isolation
     if (!modes.includes(isolation) || (profile.isolation === 'readonly' && isolation !== 'readonly'))
       throw Error('Invalid isolation for ' + role)
-    if (p.base_ref && isolation !== 'worktree') throw Error('base_ref requires worktree')
+    if ((p.base_ref || p.snapshot_paths?.length) && isolation !== 'worktree')
+      throw Error('base_ref and snapshot_paths require worktree')
     const readonly = isolation === 'readonly'
     // Kanban also re-resolves saved assignments. Their previous model is history, not an override.
     const selected = activity.board
@@ -163,11 +204,12 @@ export function subagents(
       const auth = await ctx.modelRegistry.getApiKeyAndHeaders(m)
       if (!auth.ok) throw Error(auth.error)
     } catch (error) {
-      activity.board?.fail(
-        role,
-        selected || (ctx.model ? ctx.model.provider + '/' + ctx.model.id : 'inherit'),
-        error,
-      )
+      if (!p.optional)
+        activity.board?.fail(
+          role,
+          selected || (ctx.model ? ctx.model.provider + '/' + ctx.model.id : 'inherit'),
+          error,
+        )
       throw error
     }
     const requested = p.effort ?? profile.effort ?? cfg.subagents.effort
@@ -176,7 +218,7 @@ export function subagents(
     const level = allowed.find((x) => x === effort) ?? (requested === 'inherit' ? allowed[0] : undefined)
     if (!level) throw Error('Unsupported effort ' + effort)
     signal?.throwIfAborted()
-    if (workers.size >= cfg.subagents.max) throw Error('Agent limit reached. Close unused agents.')
+    if (active() >= cfg.subagents.max) throw Error('Agent limit reached. Close unused agents.')
     const db = tasks.db(ctx)
     const id = prior?.id ?? 'agent-' + (db.agents().length + 1)
     if (workers.has(id)) throw Error('Agent already active')
@@ -194,21 +236,24 @@ export function subagents(
       task_id: p.task_id,
       cwd: ctx.cwd,
       status: 'starting',
+      parentRun: activity.run,
+      loop: activity.loop,
+      optional: p.optional,
       output: '',
       pid: process.pid,
     }
-    activity.board?.slots(workers.size + 1)
+    activity.board?.slots(active() + 1)
     try {
       persist(w, true)
     } catch (e) {
-      activity.board?.slots(workers.size)
+      activity.board?.slots(active())
       throw e
     }
     workers.set(id, w)
     try {
       activity.board?.progress(id + ' · ' + role + ' · ' + w.model + ' · ' + isolation)
       if (isolation === 'worktree') {
-        if (!prior) w.tree = createTree(ctx.cwd, p.base_ref)
+        if (!prior) w.tree = createTree(ctx.cwd, p.base_ref, p.snapshot_paths)
         if (!w.tree) throw Error('Worktree already removed')
         w.cwd = treeCwd(w.tree, ctx.cwd)
         const parent = repo(ctx.cwd)
@@ -219,10 +264,15 @@ export function subagents(
       }
       const cwd = w.cwd,
         agentDir = dir('agent')
-      const warning = w.tree?.excluded ? ' Local uncommitted changes were excluded.' : ''
+      const warning = w.tree?.snapshot
+        ? ' Only the selected local files are overlaid on HEAD.'
+        : w.tree?.excluded
+          ? ' Local uncommitted changes were excluded.'
+          : ''
       const extensions: ExtensionFactory[] = [
         (child) => {
-          activity.board?.guard(child, !!w.tree)
+          runtime(child, activity, cfg.runtime, w, ctx)
+          activity.board?.guard(child, !!w.tree, w.id, readonly ? false : cwd)
           if (w.tree && repo(w.cwd)?.branch.startsWith(':worktree/')) memory(child, cfg, 'tree')
           child.on('before_agent_start', (e) => ({
             systemPrompt:
@@ -231,6 +281,9 @@ export function subagents(
               role +
               '. ' +
               (profile.prompt ?? '') +
+              (activity.board
+                ? ' Use the supplied brief and project files. Do not inspect private agent transcripts.'
+                : '') +
               ' Isolation: ' +
               isolation +
               '.' +
@@ -245,10 +298,18 @@ export function subagents(
             label: 'Message master',
             description:
               'Report progress or questions to the parent. The parent decides whether to involve the user.',
-            parameters: Type.Object({ message: Type.String() }),
+            parameters: Type.Object({
+              message: Type.String(),
+              summary: Type.Optional(Type.String()),
+              nextAction: Type.Optional(Type.String()),
+              blockedReason: Type.Optional(Type.String()),
+              evidenceIds: Type.Optional(Type.Array(Type.String())),
+              artifactIds: Type.Optional(Type.Array(Type.String())),
+            }),
             async execute(_, p) {
               if (w.task_id) {
-                db.update({ id: w.task_id, progress: p.message })
+                const { message, ...report } = p
+                db.update({ id: w.task_id, progress: message, ...report })
                 tasks.refresh(ctx)
               }
               notify(w, p.message)
@@ -311,7 +372,7 @@ export function subagents(
       if (workers.get(id) === w) {
         w.status = 'failed'
         w.output = String(e)
-        activity.board?.fail(id + ' · ' + role, w.model, e)
+        if (!p.optional) activity.board?.fail(id + ' · ' + role, w.model, e)
         await close(w)
       }
       throw e
@@ -329,6 +390,10 @@ export function subagents(
         JSON.stringify({
           roles: [...roles(cfg)].map(([role, r]) => ({
             role,
+            capabilities:
+              (r.isolation ?? cfg.subagents.isolation) === 'readonly'
+                ? ['read', 'search files']
+                : ['read', 'edit', 'shell'],
             model: r.model || cfg.subagents.model || 'inherit',
             effort: r.effort || cfg.subagents.effort,
             isolation: r.isolation || cfg.subagents.isolation,
@@ -345,7 +410,7 @@ export function subagents(
     label: 'Spawn agent',
     description: activity.board
       ? 'Delegate by role and task_id. Model selection is controlled by user settings.'
-      : 'Delegate to general, worker, architect, reviewer, researcher, verifier or custom role. Optional provider/model, effort, task_id. Isolation shared, readonly (no shell), or worktree (committed HEAD or base_ref only).',
+      : 'Delegate to general, worker, architect, reviewer, researcher, verifier or custom role. Optional provider/model, effort, task_id. Isolation shared, readonly (no shell), or worktree (HEAD, base_ref or selected snapshot_paths).',
     promptSnippet: 'Delegate independent work to agents.',
     parameters: activity.board ? Type.Omit(spawnParams, ['model']) : spawnParams,
     async execute(_, p, s, u, ctx) {
@@ -416,6 +481,7 @@ export function subagents(
           return { ...a, live: !!session, activity }
         }),
         tasks: db.list(),
+        runtime: snapshot(ctx),
         roles: [...roles(cfg).keys()],
       }
     },
@@ -558,11 +624,24 @@ export function subagents(
       const end = Date.now() + (p.timeout ?? 30000)
       while (ids.length) {
         const i = inbox.findIndex((x) => ids.includes(x.id))
-        if (i >= 0) return result(JSON.stringify(inbox.splice(i, 1)[0]))
-        const finished = ids.map(get).find((w) => w.status !== 'running')
-        if (finished) return result(finished.id + ': ' + finished.output.slice(-12000))
-        if (Date.now() >= end) break
-        await delay(100, undefined, { signal })
+        if (i >= 0) {
+          const [message] = inbox.splice(i, 1)
+          return { ...result(message.id + ': ' + message.message), details: message }
+        }
+        if (!ids.some((id) => workers.get(id)?.status === 'running') || Date.now() >= end) break
+        signal?.throwIfAborted()
+        await new Promise<void>((resolve) => {
+          function done() {
+            clearTimeout(timer)
+            waiters.delete(done)
+            signal?.removeEventListener('abort', done)
+            resolve()
+          }
+          const timer = setTimeout(done, end - Date.now())
+          waiters.set(done, ids)
+          signal?.addEventListener('abort', done, { once: true })
+        })
+        signal?.throwIfAborted()
       }
       return result('No new messages')
     },

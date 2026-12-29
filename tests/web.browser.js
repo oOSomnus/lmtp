@@ -67,7 +67,32 @@ try {
   await pane.locator('nav button').nth(0).click()
   await pane.locator('textarea').fill('Local board test')
   await pane.locator('.lm-primary').click()
-  await pane.locator('.lm-card').first().waitFor()
+  await pane.locator('.lm-run').waitFor()
+  await page.setViewportSize({ width: 1705, height: 902 })
+  await pane.locator('.lm-split aside').waitFor()
+  await pane.locator('.lm-letter').filter({ hasText: 'Assistance' }).waitFor()
+  const layout = await pane.evaluate((panel) => {
+    const box = (selector) => panel.querySelector(selector).getBoundingClientRect()
+    return {
+      modal: panel.matches(':modal'),
+      right: panel.getBoundingClientRect().right,
+      left: panel.getBoundingClientRect().left,
+      feed: box('.lm-feed').height,
+      bottom: box('.lm-run .lm-compose').bottom,
+      sidebar: box('.lm-split aside').bottom,
+    }
+  })
+  assert.ok(!layout.modal && layout.left > 300 && layout.right === 1705, JSON.stringify(layout))
+  assert.ok(layout.feed > 300 && Math.abs(layout.bottom - layout.sidebar) < 4, JSON.stringify(layout))
+  await assertEventually(
+    async () =>
+      await pane
+        .locator('fieldset > .lm-row button')
+        .nth(2)
+        .innerText()
+        .then((s) => s.endsWith('0')),
+    'open thread read receipt',
+  )
   if (process.env.LMTP_SCREENSHOT) await page.screenshot({ path: '/tmp/lmtp-board.png' })
   await pane.locator('nav button').nth(5).click()
   await pane
@@ -101,7 +126,38 @@ try {
   await page.waitForTimeout(1500)
   await rail.first().click()
   await pane.locator('.lm-board').waitFor()
-  assert.equal(await pane.locator('.lm-card').count(), 0)
+  assert.equal(await pane.locator('.lm-card').count(), 1)
+  await pane.locator('.lm-target').waitFor()
+  const targetRequest = '**/api/v1/lmtp'
+  const rejectTarget = async (route) => {
+    const req = route.request()
+    if (req.method() === 'POST' && req.postDataJSON()?.action === 'projects')
+      return route.fulfill({ status: 400, json: { error: 'Project unavailable' } })
+    await route.continue()
+  }
+  await page.route(targetRequest, rejectTarget)
+  await pane.locator('textarea').fill('Keep pending draft')
+  await pane.locator('select').first().selectOption(project)
+  await pane
+    .getByText(/Project unavailable/)
+    .first()
+    .waitFor()
+  assert.ok(await pane.locator('.lm-primary').isDisabled())
+  assert.equal(await pane.locator('textarea').inputValue(), 'Keep pending draft')
+  await page.unroute(targetRequest, rejectTarget)
+  await pane.locator('[role=alert] button').click()
+  await pane.locator('.lm-target').waitFor()
+  await pane.locator('textarea').fill('Cross project')
+  await pane.locator('.lm-primary').click()
+  await pane.locator('.lm-run h2').filter({ hasText: 'Cross project' }).waitFor()
+  assert.ok((await pane.locator('.lm-run').innerText()).includes(project))
+  await pane.locator('.lm-letter').filter({ hasText: 'Assistance' }).waitFor()
+  await pane.locator('.lm-run textarea').fill('Extra instruction')
+  await pane.locator('.lm-run .lm-primary').click()
+  await pane.locator('.lm-letter').filter({ hasText: 'Extra instruction' }).waitFor()
+  await pane.locator('fieldset > .lm-row button').first().click()
+  await pane.locator('.lm-board').waitFor()
+  assert.equal(await pane.locator('.lm-card').count(), 2)
   await page.emulateMedia({ colorScheme: 'dark' })
   await page.waitForTimeout(200)
   if (process.env.LMTP_SCREENSHOT) await page.screenshot({ path: '/tmp/lmtp-dark.png' })
@@ -144,6 +200,30 @@ try {
       (await extension('agents')).agents.some((a) => a.status === 'done' && a.output === 'child done'),
     'subagent completion',
   )
+  const runtime = (await extension('agents')).runtime
+  assert.ok(runtime.runs.some((run) => run.entry === 'chat'))
+  assert.ok(runtime.runs.some((run) => run.entry === 'agent' && run.status === 'ended'))
+  assert.ok(runtime.evidence.some((event) => event.name === 'task_create' && event.status === 'ok'))
+  const board = await extension('board')
+  const cross = board.jobs.find((j) => j.prompt === 'Cross project')
+  assert.equal(cross.cwd, project)
+  assert.equal(board.jobs.length, 2)
+  const { ProjectTrustStore } = await import('@earendil-works/pi-coding-agent')
+  const trust = new ProjectTrustStore(join(home, 'agent'))
+  trust.set(other, false)
+  await assert.rejects(extension('board', { action: 'send', text: 'missing cwd' }), /project trust/)
+  trust.set(other, true)
+  trust.set(project, false)
+  for (const action of ['reply', 'retry', 'supplement']) {
+    await assert.rejects(
+      extension('board', { action, cwd: other, id: cross.id, text: 'invalid', revision: cross.revision }),
+      /project trust/,
+    )
+  }
+  trust.set(project, true)
+  await page.goto(url + '/?session=' + cross.sessionId)
+  await pane.locator('.lm-run h2').filter({ hasText: 'Cross project' }).waitFor()
+  await pane.locator('.lm-letter').filter({ hasText: 'Extra instruction' }).waitFor()
   console.log('WebUI smoke test passed')
 } catch (err) {
   if (page) console.error((await page.locator('body').innerText()).slice(0, 850))
