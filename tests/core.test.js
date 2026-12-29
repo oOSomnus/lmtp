@@ -17,7 +17,7 @@ import { execFileSync } from 'node:child_process'
 const tmp = mkdtempSync(join(tmpdir(), 'lmtp-test-'))
 process.env.LMTP_HOME = join(tmp, 'lmtp')
 const { repo, preferences, safeText } = await import('../dist/src/repository.js')
-const { merge, memory } = await import('../dist/extensions/memory.js')
+const { memory } = await import('../dist/extensions/memory.js')
 const { serviceEnvironment, Bank } = await import('../dist/src/hindsight.js')
 const { promote } = await import('../dist/src/promotion.js')
 const { defaults } = await import('../dist/src/home.js')
@@ -43,7 +43,7 @@ test('repository banks isolate branches, merges and worktrees', () => {
   preferences(a, defaults, { enabled: true, auto: true })
   git('switch', '-qc', 'feature/B')
   const b = repo(cwd)
-  assert.equal(a.global, b.global)
+  assert.equal(a.bank, b.bank)
   assert.notEqual(a.local, b.local)
   assert.deepEqual(preferences(b, defaults), { enabled: true, auto: true })
   git('-c', 'user.name=test', '-c', 'user.email=test@example.com', 'commit', '--allow-empty', '-qm', 'B')
@@ -57,16 +57,7 @@ test('repository banks isolate branches, merges and worktrees', () => {
   assert.equal(repo(cwd), undefined)
   git('switch', '-q', 'main')
   assert.throws(() => safeText('api_key=secret'))
-  assert.deepEqual(
-    merge(
-      [{ id: '1', text: 'same' }],
-      [
-        { id: '2', text: 'same' },
-        { id: '3', text: 'shared' },
-      ],
-    ).map((x) => x.scope),
-    ['branch', 'global'],
-  )
+  assert.throws(() => new Bank({}, a.bank, []), /scope/)
 })
 test('native bank controls automatic consolidation and only lmtp owns storage', async () => {
   const env = serviceEnvironment('test')
@@ -82,6 +73,8 @@ test('native bank controls automatic consolidation and only lmtp owns storage', 
       },
     },
     'test',
+    ['segment:a'],
+    'segment:a',
   )
   await bank.configure(true)
   await bank.save({ text: 'test' })
@@ -375,7 +368,7 @@ for (const prompt of ['delegate', 'parallel', 'lookup', 'pstack', 'capacity-prob
     }
     if (prompt === 'lookup' || prompt === 'capacity-probe') {
       const branch = repo(cwd)
-      const project = join(home, 'repositories', branch.db.split('/').at(-2))
+      const project = join(home, 'repositories', branch.id)
       mkdirSync(project, { recursive: true })
       writeFileSync(join(project, 'memory.enabled'), '1')
     }
@@ -469,7 +462,8 @@ test('clear requires a stable branch, unchanged documents and explicit consent',
   const ids = ['1', '2']
   let removed = false
   const bank = {
-    id: r.local,
+    id: r.bank,
+    owner: r.local,
     ids: async () => [...ids],
     remove: async () => {
       removed = true
@@ -501,10 +495,10 @@ test('clear requires a stable branch, unchanged documents and explicit consent',
   )
   git('switch', '-q', r.branch)
   await assert.rejects(
-    clearBranch(r, { ...bank, id: r.global }, valid, async () => true),
+    clearBranch(r, { ...bank, id: 'foreign' }, valid, async () => true),
     /Invalid branch/,
   )
-  await assert.rejects(new Bank({}, r.global).remove(), /Only branch/)
+  await assert.rejects(new Bank({}, r.bank, ['global']).remove(), /Only branch/)
   assert.equal(removed, false)
   assert.equal(existsSync(file), true)
   await run(async () => true)
@@ -1299,25 +1293,30 @@ test('repository manager isolates deleted branches, batches dreams and skips a c
   const root = repo(cwd)
   const a = branchRepo(cwd, root.id, 'historical/a')
   const b = branchRepo(cwd, root.id, 'historical/b')
-  const foreign = branchRepo(cwd, 'another-clone', a.branch)
-  const banks = new Map(
-    [a, b, foreign].map((r) => [r.local, [{ id: 'one', document_metadata: { branch: r.branch } }]]),
-  )
-  banks.set(root.global, [{ id: 'shared' }])
+  const { indexFor } = await import('../dist/src/lineage.js')
+  const tag = async (r) => (await indexFor(r)).branches.find((x) => x.name === r.branch).active
+  const t1 = await tag(a),
+    t2 = await tag(b)
+  const docs = [
+    { id: 'one', tags: [t1] },
+    { id: 'two', tags: [t2] },
+    { id: 'shared', tags: ['global'] },
+  ]
   const dreams = []
   const api = {
     async call(path, body, method) {
-      if (path.startsWith('/v1/default/banks?'))
-        return { banks: [...banks.keys()].map((bank_id) => ({ bank_id })), total: banks.size }
-      const id = path.split('/')[4]
+      assert.equal(path.split('/')[4], root.bank)
       if (method === 'DELETE') {
-        banks.delete(id)
+        docs.splice(
+          docs.findIndex((d) => d.id === path.split('/').at(-1)),
+          1,
+        )
         return { success: true }
       }
-      if (path.includes('/documents?')) return { items: banks.get(id) }
+      if (path.includes('/documents?')) return { items: docs }
       if (path.includes('/operations?')) return { operations: [] }
       if (path.endsWith('/consolidate')) {
-        dreams.push(id)
+        dreams.push(body.observation_scopes)
         return { operation_id: 'dream' }
       }
       throw Error(path)
@@ -1351,7 +1350,7 @@ test('repository manager isolates deleted branches, batches dreams and skips a c
     setStatus() {},
     async select(title, options) {
       if (options.length === 1) reports.push(title)
-      if (options[1] === 'delete 2 branches') banks.get(a.local).push({ id: 'new' })
+      if (options[1] === 'delete 2 branches') docs.push({ id: 'new', tags: [t1] })
       return options.at(-1)
     },
   }
@@ -1362,9 +1361,12 @@ test('repository manager isolates deleted branches, batches dreams and skips a c
     { enabled: true, auto: false },
     () => {},
   )
-  assert.deepEqual(dreams, [a.local, b.local])
+  assert.deepEqual(dreams, [[[t1]], [[t2]]])
   assert.match(reports.at(-1), /changed/)
-  assert.deepEqual([...banks.keys()], [a.local, foreign.local, root.global])
+  assert.deepEqual(
+    docs.map((d) => d.id),
+    ['one', 'shared', 'new'],
+  )
 })
 
 test('promotion verifies a different branch without switching the worktree', async () => {
@@ -1576,4 +1578,188 @@ test('logo gallery previews, wraps, cancels and saves independent style choices'
     assert.deepEqual(await chooseLogo(ui, current), cancel ? undefined : { font: 'Pixel', palette: 'Aurora' })
     assert.deepEqual(current, { font: 'Cipher', palette: 'Matrix' })
   }
+})
+
+test('memory segments fork atomically, isolate writes, merge once and survive branch cleanup', async () => {
+  const { lineage, scopes } = await import('../dist/src/lineage.js')
+  const start = repo(cwd)
+  const docs = []
+  let resume, started
+  const waiting = new Promise((resolve) => (started = resolve))
+  const block = new Promise((resolve) => (resume = resolve))
+  const api = {
+    async call(path, body, method) {
+      assert.equal(path.split('/')[4], start.bank)
+      if (method === 'DELETE') {
+        docs.splice(
+          docs.findIndex((d) => d.id === path.split('/').at(-1)),
+          1,
+        )
+        return { success: true }
+      }
+      if (path.includes('/documents?')) return { items: docs }
+      if (path.endsWith('/memories')) {
+        const item = body.items[0]
+        if (item.content === 'base') {
+          started()
+          await block
+        }
+        docs.push({ id: item.document_id, tags: item.tags })
+        return { success: true }
+      }
+      if (path.endsWith('/reflect') || path.endsWith('/recall')) {
+        assert.equal(body.tags_match, 'any_strict')
+        assert.ok(body.tags.length)
+        return { text: 'ok', results: [{ tags: ['other'], text: 'secret' }, { text: 'untagged' }] }
+      }
+      throw Error(path)
+    },
+  }
+  const base = await scopes(api, start)
+  const saving = base.local.save({ text: 'base' })
+  await waiting
+  const forking = lineage(start, 'fork', 'test-memory-fork')
+  resume()
+  const id = await saving
+  await forking
+  const child = repo(cwd)
+  assert.equal(child.branch, 'test-memory-fork')
+  const view = await scopes(api, child)
+  assert.deepEqual(await view.local.ids(), [id])
+  const own = await view.local.save({ text: 'base' })
+  assert.notEqual(id, own)
+  assert.deepEqual(await view.search().recall('secret'), [])
+  assert.equal(await view.search().reflect('test'), 'ok')
+  git('switch', '-q', start.branch)
+  await assert.rejects(base.local.save({ text: 'stale' }), /changed/)
+  const parent = await scopes(api, start)
+  const later = await parent.local.save({ text: 'later' })
+  assert.deepEqual(await parent.local.ids(), [id, later])
+  assert.deepEqual(await view.local.ids(), [id, own])
+  await lineage(start, 'merge', child.branch)
+  const merged = await scopes(api, start)
+  await lineage(start, 'merge', child.branch)
+  assert.deepEqual((await scopes(api, start)).local.tags, merged.local.tags)
+  assert.deepEqual(await merged.local.ids(), [id, own, later])
+  git('switch', '-q', child.branch)
+  const next = await scopes(api, child)
+  const extra = await next.local.save({ text: 'extra' })
+  assert.ok(!(await merged.local.ids()).includes(extra))
+  await next.local.remove()
+  assert.deepEqual(await merged.local.ids(), [id, own, later])
+  assert.deepEqual(await (await scopes(api, child)).local.ids(), [])
+  git('switch', '-q', start.branch)
+  git('branch', '-D', child.branch)
+})
+
+test('one memory command, agent-driven fork, snapshot inheritance, switch and worktree isolation', async () => {
+  const handlers = {},
+    tools = {},
+    commands = {}
+  memory(
+    {
+      on: (k, f) => (handlers[k] = f),
+      registerTool: (t) => (tools[t.name] = t),
+      registerCommand: (k, v) => (commands[k] = v),
+    },
+    defaults,
+  )
+  assert.deepEqual(Object.keys(commands), ['memory'])
+  const ctx = { cwd, ui: { notify() {} } }
+  const current = repo(cwd)
+  preferences(current, defaults, { enabled: true })
+  rmSync(join(process.env.LMTP_HOME, 'hindsight', 'config.json'), { force: true })
+  await handlers.before_agent_start({ messageType: 'user', prompt: 'test' }, ctx)
+  const act = (action, branch, snapshot) =>
+    tools.memory_branch.execute('', { action, branch, snapshot }, null, null, ctx)
+  const { scopes, lineage } = await import('../dist/src/lineage.js')
+  const { createTree, removeTree } = await import('../dist/src/worktrees.js')
+  const first = (await scopes({}, current)).local
+  await act('fork', 'memory-child')
+  const child = repo(cwd)
+  const inherited = (await scopes({}, child)).local
+  assert.ok(inherited.tags.includes(first.writeTag))
+  await act('fork', 'memory-grandchild')
+  const grand = (await scopes({}, repo(cwd))).local
+  assert.ok(grand.tags.includes(first.writeTag))
+  assert.ok(grand.tags.includes(inherited.writeTag))
+  await act('switch', current.branch)
+  const snapshot = await lineage(current, 'snapshot', current.branch)
+  git('branch', 'external-memory')
+  await act('switch', 'external-memory')
+  const ext = repo(cwd)
+  assert.equal((await scopes({}, ext)).local.tags.length, 1)
+  await act('inherit', current.branch, snapshot)
+  const external = (await scopes({}, ext)).local
+  assert.ok(external.tags.includes(snapshot))
+  assert.ok(!external.tags.includes((await scopes({}, current)).local.writeTag))
+  await act('switch', current.branch)
+  const tree = createTree(cwd)
+  try {
+    await lineage(current, 'tree', ':worktree/test', undefined, tree.path)
+    const task = repo(tree.path)
+    assert.equal(task.branch, ':worktree/test')
+    const isolated = await scopes({}, task)
+    assert.ok(isolated.local.tags.includes(first.writeTag))
+    assert.ok(!(await scopes({}, current)).local.tags.includes(isolated.local.writeTag))
+  } finally {
+    removeTree(tree)
+  }
+  git('branch', '-D', 'memory-child', 'memory-grandchild', 'external-memory')
+  await act('list')
+  await act('fork', 'memory-child')
+  assert.equal((await scopes({}, repo(cwd))).local.tags.includes(inherited.writeTag), false)
+  await act('switch', current.branch)
+  git('branch', '-D', 'memory-child')
+})
+
+test('Git events inherit automatically, merge only new segments and ignore failed or unrelated changes', async () => {
+  const { scopes, beforeGit, afterGit } = await import('../dist/src/lineage.js')
+  const api = { call: async () => ({ success: true }) }
+  const main = repo(cwd)
+  const local = async () => (await scopes(api, repo(cwd))).local
+  const base = await local()
+  await base.save({ text: 'first' })
+  const run = async (...args) => {
+    const before = beforeGit(repo(cwd))
+    git(...args)
+    return afterGit(repo(cwd), before)
+  }
+  await run('switch', '-qc', 'auto-fast')
+  const fork = await local()
+  assert.ok(fork.tags.includes(base.writeTag))
+  await fork.save({ text: 'second' })
+  const commit = () =>
+    git('-c', 'user.name=test', '-c', 'user.email=test@example.com', 'commit', '--allow-empty', '-qm', 'test')
+  commit()
+  await run('switch', '-q', main.branch)
+  assert.ok(!(await local()).tags.includes(fork.writeTag))
+  const fast = await run('merge', '--ff-only', 'auto-fast')
+  assert.deepEqual(fast.added, [fork.writeTag])
+  assert.equal(await run('merge', 'auto-fast'), undefined)
+  await run('checkout', '-qb', 'auto-merge')
+  const other = await local()
+  await other.save({ text: 'third' })
+  commit()
+  await run('switch', '-q', main.branch)
+  const before = beforeGit(main)
+  git(
+    '-c',
+    'user.name=test',
+    '-c',
+    'user.email=test@example.com',
+    'merge',
+    '--no-ff',
+    '-qm',
+    'merge test',
+    'auto-merge',
+  )
+  git('branch', '-d', 'auto-merge')
+  const merged = await afterGit(main, before)
+  assert.deepEqual(merged.added, [other.writeTag])
+  assert.ok((await local()).tags.includes(other.writeTag))
+  const failed = beforeGit(main)
+  assert.throws(() => git('merge', 'missing-test-ref'))
+  assert.equal(await afterGit(main, failed), undefined)
+  git('branch', '-d', 'auto-fast')
 })

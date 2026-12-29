@@ -1,3 +1,7 @@
+import { memory } from './memory.js'
+import { lineage } from '../src/lineage.js'
+import { repo, preferences } from '../src/repository.js'
+import { configuredLLM, settings } from '../src/hindsight.js'
 import { stripTerminalSequences } from '@earendil-works/pi-tui'
 import type { Activity } from '../src/session-data.js'
 import { existsSync } from 'node:fs'
@@ -179,6 +183,10 @@ export function subagents(
         if (!prior) w.tree = createTree(ctx.cwd, p.base_ref)
         if (!w.tree) throw Error('Worktree already removed')
         w.cwd = treeCwd(w.tree, ctx.cwd)
+        const parent = repo(ctx.cwd)
+        if (!prior && parent && preferences(parent, cfg).enabled && configuredLLM(settings().cfg.llm)) {
+          await lineage(parent, 'tree', ':worktree/' + w.tree.path.split('/').at(-1), undefined, w.tree.path)
+        }
         persist(w)
       }
       const cwd = w.cwd,
@@ -186,6 +194,7 @@ export function subagents(
       const warning = w.tree?.excluded ? ' Local uncommitted changes were excluded.' : ''
       const extensions: ExtensionFactory[] = [
         (child) => {
+          if (w.tree && repo(w.cwd)?.branch.startsWith(':worktree/')) memory(child, cfg, 'tree')
           child.on('before_agent_start', (e) => ({
             systemPrompt:
               e.systemPrompt +
@@ -418,6 +427,16 @@ export function subagents(
         ctx.ui.notify('Removed ' + id)
       } else if (action === 'apply' || action === 'diff') {
         const changes = treeChanges(a.tree, action === 'apply')
+        const task = repo(a.tree.path),
+          parent = repo(ctx.cwd)
+        if (
+          action === 'apply' &&
+          task?.branch.startsWith(':worktree/') &&
+          parent &&
+          preferences(parent, cfg).enabled &&
+          (await ctx.ui.confirm('Task memory', 'Also inherit this worktree’s experience?'))
+        )
+          await lineage(parent, 'merge', task.branch)
         ctx.ui.notify(
           action === 'apply'
             ? 'Applied ' + changes.bytes + ' patch bytes'

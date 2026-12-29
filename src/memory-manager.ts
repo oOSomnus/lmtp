@@ -1,4 +1,5 @@
-import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { branchBank, globalBank, indexFor } from './lineage.js'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   matchesKey,
@@ -8,22 +9,15 @@ import {
   wrapTextWithAnsi,
 } from '@earendil-works/pi-tui'
 import { Bank, type LocalService } from './hindsight.js'
-import { atomic, branchRepo, git, repo, type Repo } from './repository.js'
+import { branchRepo, git, repo, type Repo } from './repository.js'
 import { audit, history, clearBranch, promote } from './promotion.js'
 import { field, menu, confirm, type UI } from './settings-ui.js'
 
 function snapshot(docs: Awaited<ReturnType<Bank['documents']>>) {
   return JSON.stringify(docs.map((d) => [d.id, d.updated_at] as const).sort(([a], [b]) => a.localeCompare(b)))
 }
-const indexPath = (r: Repo) => join(r.path, r.local + '.branch.json')
-export function rememberBranch(r: Repo) {
-  atomic(indexPath(r), { branch: r.branch, updated: new Date().toISOString() })
-}
-export function forgetBranch(r: Repo) {
-  rmSync(indexPath(r), { force: true })
-}
-function pending(r: Repo, ids: string[]) {
-  const file = join(r.path, r.local + '.promotion.json')
+function pending(r: Repo, ids: string[], owner = r.local) {
+  const file = join(r.path, owner + '.promotion.json')
   const state = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : { done: [] }
   const done = new Set(state.done)
   return { count: ids.filter((id) => !done.has(id)).length, unfinished: !!state.pending }
@@ -41,86 +35,43 @@ type Row = {
 }
 type Summary = { rows: Row[]; global: Bank; shared: string[] }
 export async function inventory(root: Repo, api: LocalService): Promise<Summary> {
-  const refs = new Set(
-    git(root.cwd, 'for-each-ref', '--format=%(refname:strip=2)', 'refs/heads').split('\n').filter(Boolean),
+  const index = await indexFor(root)
+  const global = globalBank(api, root),
+    rows: Row[] = []
+  const tags = [...Object.keys(index.segments), 'global']
+  const bank = new Bank(api, root.bank, tags)
+  let docs
+  try {
+    docs = await bank.documents()
+  } catch (e) {
+    if (e instanceof Error && e.message.startsWith('Hindsight HTTP 404 ')) return { global, rows, shared: [] }
+    throw e
+  }
+  const busy = (await bank.operations()).some((op) =>
+    ['pending', 'running', 'processing'].includes(op.status),
   )
-  const known = new Map<string, Repo>()
-  function identify(name: unknown, expected?: string) {
-    if (typeof name !== 'string' || !name || /[\x00-\x20\x7f]/.test(name)) return
-    const r = branchRepo(root.cwd, root.id, name)
-    if (expected && expected !== r.local) return
-    known.set(r.local, r)
-    return r
-  }
-  for (const name of refs) identify(name)
-  for (const file of readdirSync(root.path)) {
-    if (!/^b-[a-f0-9]{48}\.(branch\.json|jsonl)$/.test(file)) continue
-    try {
-      const line = readFileSync(join(root.path, file), 'utf8').trim().split('\n').at(-1)!
-      identify(JSON.parse(line).branch, file.split('.')[0])
-    } catch {
-      /* Older or incomplete audit records are optional hints. */
-    }
-  }
-  const global = new Bank(api, root.global)
-  const rows: Row[] = []
-  let shared: string[] = []
-  const seen = new Set<string>()
-  for (let offset = 0; ;) {
-    const page = await api.call<{ banks: { bank_id: string; last_write_at?: string }[]; total: number }>(
-      '/v1/default/banks?limit=100&offset=' + offset,
-    )
-    for (const { bank_id: id, last_write_at } of page.banks) {
-      if (seen.has(id)) continue
-      seen.add(id)
-      if (id === root.global) {
-        shared = await global.ids()
-        continue
-      }
-      if (!/^b-[a-f0-9]{48}$/.test(id)) continue
-      const bank = new Bank(api, id)
-      let r = known.get(id)
-      // Old deleted branches may only have a name in their document metadata.
-      if (!r) {
-        const page = await api.call<{ items: { id: string; document_metadata?: { branch?: string } }[] }>(
-          '/v1/default/banks/' + id + '/documents?limit=1',
-        )
-        const first = page.items[0]
-        if (!first) continue
-        r = identify(
-          first.document_metadata?.branch ?? (await bank.document(first.id)).document_metadata?.branch,
-          id,
-        )
-        if (!r) continue
-      }
-      const docs = await bank.documents()
-      if (!docs.length) continue
-      if (!existsSync(indexPath(r))) rememberBranch(r)
-      const ids = docs.map((d) => d.id).sort()
-      const updated =
-        docs
-          .map((d) => d.updated_at)
-          .filter(Boolean)
-          .sort()
-          .at(-1) ||
-        last_write_at ||
-        ''
-      const busy = (await bank.operations()).some((op) =>
-        ['pending', 'running', 'processing'].includes(op.status),
-      )
-      rows.push({
-        r,
-        bank,
-        ids,
-        snapshot: snapshot(docs),
-        ...pending(r, ids),
-        deleted: !refs.has(r.branch),
-        updated,
-        busy,
-      })
-    }
-    offset += page.banks.length
-    if (!page.banks.length || offset >= page.total) break
+  const shared = docs.filter((d) => d.tags![0] === 'global').map((d) => d.id)
+  for (const b of index.branches) {
+    const r = branchRepo(root.cwd, root.id, b.name)
+    const bank = branchBank(api, r, b)
+    const entries = docs.filter((d) => bank.tags.includes(d.tags![0]))
+    if (!entries.length) continue
+    const ids = entries.map((d) => d.id).sort()
+    const updated =
+      entries
+        .map((d) => d.updated_at)
+        .sort()
+        .at(-1) || ''
+    rows.push({
+      r,
+      bank,
+      ids,
+      snapshot: snapshot(entries),
+      ...pending(r, ids, b.id),
+      deleted: !!b.archived,
+      updated,
+      busy,
+    })
   }
   return { global, shared, rows }
 }
@@ -154,7 +105,15 @@ async function details(ui: UI, bank: Bank, row?: Row) {
     const n = await menu(
       ui,
       row
-        ? row.r.branch + ' · ' + row.count + ' pending' + (row.unfinished ? ' · unfinished promotion' : '')
+        ? row.r.branch +
+            ' · ' +
+            docs.filter((d) => bank.owned.includes(d.tags![0])).length +
+            ' owned · ' +
+            docs.filter((d) => !bank.owned.includes(d.tags![0])).length +
+            ' inherited · ' +
+            row.count +
+            ' pending' +
+            (row.unfinished ? ' · unfinished promotion' : '')
         : 'Shared memory',
       [
         'Recent operations',
@@ -168,7 +127,7 @@ async function details(ui: UI, bank: Bank, row?: Row) {
     )
     if (n < 0) return
     if (n === 0) await readDetails(ui, JSON.stringify(await bank.operations(), null, 2))
-    else if (row && n === 1) await readDetails(ui, history(row.r))
+    else if (row && n === 1) await readDetails(ui, history(row.r, bank.owner))
     else {
       const d = await bank.document(docs[n - (row ? 2 : 1)].id)
       const m = d.document_metadata
@@ -364,7 +323,7 @@ function table(
           const focused = i + start === state.index
           const prefix = (focused ? '› ' : '  ') + (selected.has(row) ? theme.fg('success', '■ ') : '□ ')
           const tags =
-            (row.r.branch === rootName ? accent(' *') : '') +
+            (!row.deleted && row.r.branch === rootName ? accent(' *') : '') +
             (row.deleted ? theme.fg('error', ' [deleted]') : '') +
             (row.busy ? theme.fg('warning', ' [busy]') : '') +
             (row.unfinished ? theme.fg('warning', ' [unfinished]') : '')
@@ -478,7 +437,7 @@ export async function manageMemory(
             let result: string
             if (action === 'delete') {
               result = await clearBranch(r, bank, valid, async () => {
-                const current = pending(r, t.ids)
+                const current = pending(r, t.ids, bank.owner)
                 if (
                   current.count !== t.count ||
                   current.unfinished !== t.unfinished ||
@@ -487,15 +446,18 @@ export async function manageMemory(
                   throw Error('Documents or promotion progress changed, refresh and retry')
                 return true
               })
-              forgetBranch(r)
               invalidated()
             } else if (action === 'promote') {
-              if (!git(r.cwd, 'rev-parse', '--verify', 'refs/heads/' + r.branch))
+              if (
+                t.deleted ||
+                r.branch.startsWith(':worktree/') ||
+                !git(r.cwd, 'rev-parse', '--verify', 'refs/heads/' + r.branch)
+              )
                 result = 'Skipped · branch unavailable'
               else result = await promote(r, bank, view.global, valid, review)
             } else {
               const operation = await bank.consolidate()
-              audit(r, { operation, scope: 'branch' })
+              audit(r, { operation, scope: 'branch' }, bank.owner)
               result = 'Dream submitted · ' + operation
             }
             results.push(r.branch + ' · ' + result)

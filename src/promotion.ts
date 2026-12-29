@@ -48,15 +48,15 @@ export function reviewer(ctx: ModelSession) {
   return (system: string, input: unknown) => judge(system, input, settings(), ctx)
 }
 type Batch = { head: string; source: string[]; entries: Entry[] }
-export function audit(r: Repo, event: unknown) {
+export function audit(r: Repo, event: unknown, owner = r.local) {
   appendFileSync(
-    join(r.path, r.local + '.jsonl'),
+    join(r.path, owner + '.jsonl'),
     JSON.stringify({ time: new Date(), branch: r.branch, event }) + '\n',
     { mode: 0o600 },
   )
 }
-export function history(r: Repo) {
-  const path = join(r.path, r.local + '.jsonl')
+export function history(r: Repo, owner = r.local) {
+  const path = join(r.path, owner + '.jsonl')
   return existsSync(path)
     ? readFileSync(path, 'utf8').trim().split('\n').slice(-20).join('\n')
     : 'No audit records'
@@ -84,10 +84,10 @@ export async function clearBranch(
   valid: () => boolean,
   confirm: (message: string) => Promise<boolean>,
 ) {
-  if (bank.id !== r.local || !r.local.startsWith('b-') || !valid()) throw Error('Invalid branch')
+  if (bank.id !== r.bank || !bank.owner || !valid()) throw Error('Invalid branch')
   const release = acquire(r)
   try {
-    const file = join(r.path, r.local + '.promotion.json')
+    const file = join(r.path, bank.owner + '.promotion.json')
     const state = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : { done: [] }
     const snapshot = async () => (await bank.ids()).sort()
     const ids = await snapshot()
@@ -108,9 +108,9 @@ export async function clearBranch(
     if (!(await confirm(message))) return 'Cancelled'
     if (!valid() || JSON.stringify(ids) !== JSON.stringify(await snapshot()) || !valid())
       throw Error('Branch or memories changed. Run /memory clear again.')
-    await bank.remove()
+    await bank.remove(ids, valid)
     rmSync(file, { force: true })
-    audit(r, { cleared: ids.length, remaining })
+    audit(r, { cleared: ids.length, remaining }, bank.owner)
     return 'Cleared branch ' + r.branch
   } finally {
     release()
@@ -119,7 +119,7 @@ export async function clearBranch(
 export async function promote(r: Repo, local: Bank, global: Bank, valid: () => boolean, review = judge) {
   const release = acquire(r)
   try {
-    const file = join(r.path, r.local + '.promotion.json')
+    const file = join(r.path, (local.owner ?? r.local) + '.promotion.json')
     const state: { done: string[]; pending?: Batch } = existsSync(file)
       ? JSON.parse(readFileSync(file, 'utf8'))
       : { done: [] }
@@ -129,6 +129,8 @@ export async function promote(r: Repo, local: Bank, global: Bank, valid: () => b
       if (!valid() || git(r.cwd, 'rev-parse', '--verify', 'refs/heads/' + r.branch) !== head)
         throw Error('Branch changed or memory disabled')
     }
+    if (state.pending && local.owner && !local.writeTag)
+      throw Error('Resume the unfinished promotion before reviewing new memories')
     if (!state.pending) {
       const done = new Set(state.done)
       const source = (await local.ids()).filter((id) => !done.has(id))
@@ -189,7 +191,11 @@ export async function promote(r: Repo, local: Bank, global: Bank, valid: () => b
             throw Error('Invalid promotion review')
           const accepted = d.accept && d.score! >= 3 && !!c.evidence
           if (accepted) entries.push(c.entry)
-          audit(r, { head, source: c.entry.source, accepted, score: d.score, reason: d.reason.slice(0, 300) })
+          audit(
+            r,
+            { head, source: c.entry.source, accepted, score: d.score, reason: d.reason.slice(0, 300) },
+            local.owner,
+          )
         }
       }
       check()
@@ -209,9 +215,9 @@ export async function promote(r: Repo, local: Bank, global: Bank, valid: () => b
       head,
       count: batch.entries.length,
       operation,
-      documents: batch.entries.map((e) => hash(e.text)),
+      documents: batch.entries.map((e) => hash('global\0' + e.text)),
     }
-    audit(r, event)
+    audit(r, event, local.owner)
     atomic(file, { done: [...state.done, ...batch.source] })
     return 'Shared ' + event.count + ' memories. Global dream submitted: ' + operation
   } finally {

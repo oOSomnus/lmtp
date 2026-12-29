@@ -7,6 +7,7 @@ import {
   existsSync,
   symlinkSync,
   mkdirSync,
+  readFileSync,
   readdirSync,
 } from 'node:fs'
 import { execFileSync } from 'node:child_process'
@@ -167,10 +168,9 @@ try {
   assert.equal((await service()).origin, api.origin)
   assert.equal((await fetch(api.origin + '/v1/default/banks/test')).status, 401)
   const { repo: scope } = await import('../dist/src/repository.js')
-  const a = new Bank(api, scope(repo).local),
-    b = new Bank(api, 'test-b')
+  const { scopes, lineage } = await import('../dist/src/lineage.js')
+  const { local: a, global: b } = await scopes(api, scope(repo))
   await a.configure(false)
-  await b.configure(false)
   const patch = (updates) => api.call('/v1/default/banks/' + a.id + '/config', { updates }, 'PATCH')
   await patch({ retain_extraction_mode: 'verbatim' })
   const entry = {
@@ -215,17 +215,12 @@ try {
   assert.ok(keys.has('Bearer first-key'))
   configure('second-key')
   const { promote, clearBranch } = await import('../dist/src/promotion.js')
-  await api.call(
-    '/v1/default/banks/test-b/config',
-    { updates: { retain_extraction_mode: 'verbatim' } },
-    'PATCH',
-  )
   assert.match(await promote(scope(repo), a, b, () => true), /Shared 1/)
   assert.ok(keys.has('Bearer second-key'))
   assert.equal((await b.ids()).length, 1)
-  assert.equal((await b.operations()).length, 1)
+  const count = (await b.operations()).length
   assert.match(await promote(scope(repo), a, b, () => true), /No new/)
-  assert.equal((await b.operations()).length, 1)
+  assert.equal((await b.operations()).length, count)
   assert.equal((await a.ids()).length, 2)
   await clearBranch(
     scope(repo),
@@ -236,6 +231,88 @@ try {
   await a.configure(false)
   assert.deepEqual(await a.ids(), [])
   assert.equal((await b.ids()).length, 1)
+  const parent = scope(repo)
+  const main = await scopes(api, parent)
+  const retained = await main.local.save(entry)
+  await lineage(parent, 'fork', 'isolated')
+  const child = await scopes(api, scope(repo))
+  assert.deepEqual(await child.local.ids(), [retained])
+  const privateId = await child.local.save({
+    ...entry,
+    branch: 'isolated',
+    text: 'Private experiment uses a scarlet propeller.',
+  })
+  const dream = await child.local.consolidate()
+  for (let n = 0; n < 60; n++) {
+    const op = (await child.local.operations()).find((x) => x.id === dream)
+    if (op?.status === 'completed') break
+    assert.notEqual(op?.status, 'failed')
+    await sleep(500)
+  }
+  assert.ok((await child.local.operations()).some((op) => op.id === dream && op.status === 'completed'))
+  git('switch', 'main')
+  const after = await scopes(api, scope(repo))
+  await assert.rejects(after.local.document(privateId), /outside/)
+  assert.ok(!(await after.search().recall('scarlet propeller')).some((h) => h.text.includes('scarlet')))
+  assert.ok((await child.search().recall('scarlet propeller')).some((h) => h.text.includes('scarlet')))
+  await after.local.remove()
+  assert.ok((await child.local.ids()).includes(retained))
+  assert.deepEqual(await (await scopes(api, parent)).local.ids(), [])
+  const { ModelRegistry, ModelRuntime } = await import('@earendil-works/pi-coding-agent')
+  const { memory } = await import('../dist/extensions/memory.js')
+  const { defaults } = await import('../dist/src/home.js')
+  const runtime = await ModelRuntime.create({ authPath: join(agent, 'auth.json'), modelsPath: models })
+  try {
+    const hooks = {},
+      tools = {},
+      messages = []
+    const ctx = {
+      cwd: repo,
+      modelRegistry: new ModelRegistry(runtime),
+      ui: { notify: (m) => messages.push(m) },
+      sessionManager: { getSessionId: () => 'fixture' },
+    }
+    memory(
+      { on: (name, f) => (hooks[name] = f), registerCommand() {}, registerTool: (t) => (tools[t.name] = t) },
+      { ...defaults, memory: { enabled: true } },
+    )
+    await hooks.before_agent_start({ messageType: 'user', prompt: 'test', systemPrompt: '' }, ctx)
+    async function shell(...args) {
+      const e = { toolName: 'bash', toolCallId: 'git' }
+      await hooks.tool_call(e, ctx)
+      git(...args)
+      await hooks.tool_result(e, ctx)
+    }
+    const save = (text) => tools.memory_save.execute('', { text, file: 'test.ts' }, null, null, ctx)
+    await save('Baseline fact for inheritance.')
+    await shell('switch', '-c', 'auto')
+    assert.equal((await (await scopes(api, scope(repo))).local.ids()).length, 1)
+    await save(entry.text)
+    await shell(
+      '-c',
+      'user.name=test',
+      '-c',
+      'user.email=test@example.com',
+      'commit',
+      '--allow-empty',
+      '-qm',
+      'auto',
+    )
+    await shell('switch', 'main')
+    await shell('merge', '--ff-only', 'auto')
+    assert.ok(
+      messages.some((m) => m.includes('Shared 1')),
+      JSON.stringify(messages),
+    )
+    const target = (await scopes(api, scope(repo))).local
+    assert.equal((await target.ids()).length, 2)
+    assert.equal(
+      JSON.parse(readFileSync(join(parent.path, target.owner + '.promotion.json'), 'utf8')).done.length,
+      1,
+    )
+  } finally {
+    await runtime.dispose()
+  }
   assert.deepEqual(readdirSync(repo).sort(), ['.git', 'test.ts'])
   assert.ok(existsSync(join(home, 'postgres', 'PG_VERSION')))
   console.log(

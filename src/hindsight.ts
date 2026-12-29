@@ -213,21 +213,42 @@ async function launch() {
   }
   throw Error('Hindsight startup failed. See ' + log)
 }
-export type Hit = { id: string; text: string; document_id?: string; type?: string }
+export type Hit = { tags?: string[]; id: string; text: string; document_id?: string; type?: string }
 export type Entry = { text: string; file: string; head: string; branch: string; source: string }
-type DocumentRow = { id: string; updated_at?: string; document_metadata?: Partial<Entry> }
+export type DocumentRow = {
+  tags?: string[]
+  id: string
+  updated_at?: string
+  document_metadata?: Partial<Entry>
+}
 export class Bank {
   constructor(
     readonly api: LocalService,
     readonly id: string,
-  ) {}
+    readonly tags: string[],
+    readonly writeTag?: string,
+    readonly owned = tags,
+    readonly owner?: string,
+    readonly guard?: <T>(work: () => Promise<T>) => Promise<T>,
+    readonly clear?: (expected?: string[], valid?: () => boolean) => Promise<void>,
+  ) {
+    if (!tags.length || tags.some((t) => !t) || (writeTag && !tags.includes(writeTag)))
+      throw Error('Invalid memory scope')
+  }
+  get filter() {
+    return { tags: this.tags, tags_match: 'any_strict' }
+  }
+  documentId(text: string) {
+    if (!this.writeTag) throw Error('Read-only memory scope')
+    return hash(this.writeTag + '\0' + text)
+  }
+
   private call<T>(path: string, body?: unknown, method?: string, signal?: AbortSignal) {
     return this.api.call<T>('/v1/default/banks/' + this.id + path, body, method, signal)
   }
-  async remove() {
-    if (!this.id.startsWith('b-')) throw Error('Only branch banks can be cleared')
-    const response = await this.call<{ success: boolean }>('', undefined, 'DELETE')
-    if (!response.success) throw Error('Hindsight deletion failed')
+  async remove(expected?: string[], valid?: () => boolean) {
+    if (!this.clear) throw Error('Only branch memory can be cleared')
+    await this.clear(expected, valid)
   }
   async configure(auto: boolean) {
     await this.call('', {}, 'PUT')
@@ -235,36 +256,43 @@ export class Bank {
   }
   async save(entry: Entry) {
     const { text, ...metadata } = entry
-    const id = hash(text)
-    const response = await this.call<{ success: boolean }>('/memories', {
-      items: [{ content: text, metadata, document_id: id }],
-      async: false,
-    })
-    if (!response.success) throw Error('Hindsight retain failed')
-    return id
+    const id = this.documentId(text)
+    const save = async () => {
+      const response = await this.call<{ success: boolean }>('/memories', {
+        items: [
+          { content: text, metadata, document_id: id, tags: [this.writeTag], observation_scopes: 'combined' },
+        ],
+        async: false,
+      })
+      if (!response.success) throw Error('Hindsight retain failed')
+      return id
+    }
+    return this.guard ? this.guard(save) : save()
   }
   async recall(query: string, signal?: AbortSignal) {
     return (
       await this.call<{ results: Hit[] }>(
         '/memories/recall',
-        { query, budget: 'low', max_tokens: 1600 },
+        { query, ...this.filter, budget: 'low', max_tokens: 1600 },
         'POST',
         signal,
       )
-    ).results
+    ).results.filter((hit) => hit.tags?.length === 1 && this.tags.includes(hit.tags[0]))
   }
   async reflect(query: string, signal?: AbortSignal) {
     return (
       await this.call<{ text: string }>(
         '/reflect',
-        { query, budget: 'low', max_tokens: 1400 },
+        { query, ...this.filter, budget: 'low', max_tokens: 1400 },
         'POST',
         signal,
       )
     ).text
   }
   async consolidate() {
-    const { operation_id } = await this.call<{ operation_id: string }>('/consolidate', {})
+    const { operation_id } = await this.call<{ operation_id: string }>('/consolidate', {
+      observation_scopes: this.owned.map((t) => [t]),
+    })
     return operation_id
   }
   async operations() {
@@ -281,12 +309,18 @@ export class Bank {
     for (;;) {
       const page = await this.call<{ items: DocumentRow[] }>('/documents?limit=100&offset=' + docs.length)
       docs.push(...page.items)
-      if (page.items.length < 100) return docs
+      if (page.items.length < 100)
+        return docs.filter((d) => d.tags?.length === 1 && this.tags.includes(d.tags[0]))
     }
   }
   async document(id: string) {
-    return this.call<{ original_text: string; document_metadata: Omit<Entry, 'text'> }>(
-      '/documents/' + encodeURIComponent(id),
-    )
+    const doc = await this.call<{
+      tags: string[]
+      original_text: string
+      document_metadata: Omit<Entry, 'text'>
+    }>('/documents/' + encodeURIComponent(id))
+    if (doc.tags?.length !== 1 || !this.tags.includes(doc.tags[0]))
+      throw Error('Document outside memory scope')
+    return doc
   }
 }

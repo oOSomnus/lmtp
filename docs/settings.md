@@ -31,7 +31,7 @@ To try a model first, set **Search model** and select **Effort** again after cha
 
 ## Subagents and code indexing
 
-Use `/subagents` to inspect workers, tasks, models, thresholds and progress, send messages or close a worker. Open **Defaults and role overrides** to configure workers. Workers have no repository memory tools or automatic recall. They can send findings to the parent to save.
+Use `/subagents` to inspect workers, tasks, models, thresholds and progress, send messages or close a worker. Open **Defaults and role overrides** to configure workers. Managed worktree workers can recall and save isolated memories when configured. Other workers can send findings to the parent to save.
 
 **Subagents** defaults to eight slots (range 1–64). Workers inherit the main model unless you choose another. Changing the worker model resets effort to **inherit**. Workers can edit the same files, so assign separate tasks. Disabling creation leaves existing workers available.
 

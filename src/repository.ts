@@ -22,21 +22,28 @@ export function repo(cwd: string) {
   if (!common) return
   const id = hash(realpathSync(common))
   const branch = git(cwd, 'symbolic-ref', 'HEAD').replace(/^refs\/heads\//, '')
-  if (!branch) return
+  if (!branch) {
+    const tree = git(cwd, 'rev-parse', '--show-toplevel')
+    const file = join(dir('repositories', id), 'lineage.json')
+    if (!tree || !existsSync(file)) return
+    const task = JSON.parse(readFileSync(file, 'utf8')).branches.find(
+      (b: { tree?: string; archived?: boolean }) => b.tree === tree && !b.archived,
+    )
+    if (!task) return
+    return branchRepo(cwd, id, String(task.name))
+  }
   return branchRepo(cwd, id, branch)
 }
 export function branchRepo(cwd: string, id: string, branch: string) {
   const path = dir('repositories', id)
-  const name = hash(branch)
   return {
     cwd,
     id,
     branch,
     path,
-    db: join(path, name + '.sqlite'),
     enabled: join(path, 'memory.enabled'),
     local: 'b-' + hash(id + '/' + branch).slice(0, 48),
-    global: 'g-' + id.slice(0, 48),
+    bank: 'r-' + id.slice(0, 48),
   }
 }
 export type Repo = NonNullable<ReturnType<typeof repo>>
