@@ -1,3 +1,4 @@
+import { expose } from '../src/web.js'
 import type { ExtensionAPI, ExtensionContext, ExtensionFactory } from '@earendil-works/pi-coding-agent'
 import {
   Editor,
@@ -88,13 +89,40 @@ export function kanban(pi: ExtensionAPI, cfg: Config, bili?: ExtensionFactory) {
     board?.db.close()
     board = undefined
   })
+  function open(ctx: ExtensionContext) {
+    const b = (board ??= new Board(ctx.cwd))
+    if (!timer) timer = setInterval(() => tick(b, ctx), 1000).unref()
+    tick(b, ctx)
+    return b
+  }
+  expose(
+    pi,
+    'board',
+    (ctx, { action, id, text, revision }) => {
+      const b = open(ctx)
+      switch (action) {
+        case 'send':
+          b.send(text)
+          break
+        case 'cancel':
+          b.cancel(id)
+          break
+        case 'reply':
+          b.reply(id, text, revision)
+          break
+        case 'read':
+          b.read(id)
+          break
+      }
+      return { jobs: b.jobs(), mail: b.mail(), events: id ? b.events(id) : [], branch: branchAt(ctx.cwd) }
+    },
+    () => active.size > 0 || !!board?.jobs().some((j) => j.cwd === board?.cwd && runnable(j)),
+  )
   pi.registerCommand('poteto-kanban', {
     description: 'Send work and review your Inbox',
     async handler(_, ctx) {
       if (ctx.mode !== 'tui' || !ctx.hasUI) return
-      const b = (board ??= new Board(ctx.cwd))
-      if (!timer) timer = setInterval(() => tick(b, ctx), 1000).unref()
-      tick(b, ctx)
+      const b = open(ctx)
       try {
         await ctx.ui.custom<void>((tui, theme, kb, done) => {
           draw = () => tui.requestRender()

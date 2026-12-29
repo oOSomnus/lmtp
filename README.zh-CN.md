@@ -27,6 +27,20 @@ mkdir -p "$HOME/.local/bin"
 ln -s "$PWD/dist/src/cli.js" "$HOME/.local/bin/lmtp"
 ```
 
+## 浏览器工作台
+
+构建后，在可信项目中运行 `lmtp web`。从源码运行时使用 `node dist/src/cli.js web`。浏览器自动打开后，输入终端显示的本次启动密码。服务仅监听本机，默认端口为 30141。
+
+```sh
+lmtp web --project /path/to/project --port 30141 --no-open
+```
+
+从侧栏切换项目、历史会话和工作树。在左侧工具栏打开看板、子代理、任务、提问、定时检查、记忆、Git 或扩展设置。窄屏下轻触右侧的看板图标，再横向滑动顶部标签。输入 `/lmtp-settings` 打开完整的 LMTP 扩展设置，模型认证和文件浏览可直接在工作台操作。
+
+网页和终端共用 `LMTP_HOME`。请避免同时编辑同一个会话。关闭看板不会停止任务，退出服务请在启动终端按 Ctrl+C。重启后，在原项目和分支再次打开看板以恢复未完成的需求。记忆默认关闭，启用前请阅读[分支记忆指南](docs/memory.zh-CN.md)。看板、代理和内置终端可以修改文件并执行本机命令，模型调用可能产生费用。
+
+仅使用终端可运行 `npm run build:cli`。完整构建会按 `web/package-lock.json` 安装网页依赖。前端基于 [pi-web 0.26.1](https://github.com/agegr/pi-web/tree/b23d9973c5c92431c52dd30d8a3d97395daad5ce)，保留其 [MIT 许可](web/LICENSE)。
+
 ## 默认行为
 
 - 输入 `/logo` 预览启动标志。用 ↑↓ 切换字形，←→ 切换配色，Enter 保存，Esc 取消。

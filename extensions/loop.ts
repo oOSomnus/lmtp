@@ -1,3 +1,4 @@
+import { expose, webEnabled } from '../src/web.js'
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent'
 import { Type } from 'typebox'
 import { records, type Activity } from '../src/session-data.js'
@@ -129,7 +130,7 @@ export function loop(pi: ExtensionAPI, activity: Activity) {
     save(j)
   }
   pi.on('session_start', (_, context) => {
-    if (context.mode !== 'tui') return
+    if (context.mode !== 'tui' && !webEnabled(pi)) return
     ctx = context
     store.open(context)
     for (const j of store.all()) if (j.status === 'active') change('pause', j.id, 'Session interrupted')
@@ -175,6 +176,18 @@ export function loop(pi: ExtensionAPI, activity: Activity) {
       }
     }
   })
+  expose(
+    pi,
+    'loops',
+    (_, { action, id, text }) => {
+      if (action === 'create') {
+        const [interval, ...prompt] = text.trim().split(/\s+/)
+        create({ interval, prompt: prompt.join(' ') })
+      } else if (['pause', 'resume', 'cancel'].includes(action)) change(action, id)
+      return store.all()
+    },
+    () => !!timer,
+  )
   pi.registerCommand('loop', {
     description: '<interval> <prompt> | list | pause/resume/cancel <id>',
     async handler(args, c) {

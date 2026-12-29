@@ -16,7 +16,11 @@ import { gortex } from '../extensions/gortex.js'
 import { compression, context } from '../extensions/context.js'
 import { subagents } from '../extensions/subagents.js'
 
-export async function plugins(cfg: Config, showStartup = true): Promise<InlineExtension[]> {
+export async function plugins(
+  cfg: Config,
+  showStartup = true,
+  state?: string,
+): Promise<Exclude<InlineExtension, ExtensionFactory>[]> {
   let bili: ExtensionFactory | undefined
   try {
     bili = await compression(cfg)
@@ -25,7 +29,7 @@ export async function plugins(cfg: Config, showStartup = true): Promise<InlineEx
     console.error('Bili unavailable. Using pi compaction.', error)
   }
   let open: ReturnType<typeof settingsExtension> | undefined
-  const factories: InlineExtension[] = []
+  const factories: Exclude<InlineExtension, ExtensionFactory>[] = []
   const loaded = new Set<string>()
   function add(name: string, factory: ExtensionFactory, label = name) {
     factories.push({
@@ -71,9 +75,9 @@ export async function plugins(cfg: Config, showStartup = true): Promise<InlineEx
   })
   add('Kanban', (pi) => kanban(pi, cfg, bili))
   add('Gortex', gortex)
-  if (cfg.teamKit) add('TeamKit', teamKit)
-  if (cfg.skillCreator) add('Skill Creator', skillCreator)
-  if (cfg.pstack) add('pstack', pstack)
+  if (cfg.teamKit) add('TeamKit', (pi) => teamKit(pi, state))
+  if (cfg.skillCreator) add('Skill Creator', (pi) => skillCreator(pi, state))
+  if (cfg.pstack) add('pstack', (pi) => pstack(pi, undefined, false, state))
   if (bili) add('BillionContext', bili)
   add('Context', context(cfg))
   return factories

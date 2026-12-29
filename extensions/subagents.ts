@@ -1,3 +1,5 @@
+import { workspace } from '../src/pstack.js'
+import { expose } from '../src/web.js'
 import { memory } from './memory.js'
 import { lineage } from '../src/lineage.js'
 import { repo, preferences } from '../src/repository.js'
@@ -256,7 +258,9 @@ export function subagents(
         },
       ]
       if (cfg.pstack && usingPstack(ctx))
-        extensions.push((child) => pstack(child, ctx.sessionManager.getSessionDir()))
+        extensions.push((child) =>
+          pstack(child, ctx.sessionManager.getSessionDir(), false, workspace(ctx.cwd)),
+        )
       if (bili) extensions.push(bili)
       const loader = new DefaultResourceLoader({
         cwd,
@@ -380,6 +384,43 @@ export function subagents(
       return result(JSON.stringify(treeChanges(managed(ctx, p.id).tree)))
     },
   })
+  expose(
+    pi,
+    'agents',
+    async (ctx, { action, id, text, role, isolation }) => {
+      const db = tasks.db(ctx)
+      if (action === 'createTask') db.update({ title: text })
+      if (action === 'updateTask') db.update({ id, status: text })
+      if (action === 'spawn')
+        await start(ctx, { prompt: text, role: role || undefined, isolation: isolation || undefined })
+      if (action === 'send') await deliver(id, text)
+      if (action === 'close') {
+        const w = workers.get(id)
+        if (!w) throw Error('Agent unavailable')
+        await close(w)
+      }
+      if (action === 'resume') {
+        const prior = db.agents().find((a) => a.id === id)
+        if (!prior || prior.pid) throw Error('Unknown or active agent')
+        await start(ctx, { ...prior, prompt: text }, undefined, prior)
+      }
+      return {
+        agents: db.agents().map((a) => {
+          const session = workers.get(a.id)?.session
+          const activity = session?.messages.slice(-30).flatMap((message) => {
+            if (message.role === 'toolResult') return [message.toolName + (message.isError ? ' · error' : '')]
+            if (message.role === 'assistant')
+              return message.content.flatMap((c) => (c.type === 'text' ? [c.text.slice(-1500)] : []))
+            return []
+          })
+          return { ...a, live: !!session, activity }
+        }),
+        tasks: db.list(),
+        roles: [...roles(cfg).keys()],
+      }
+    },
+    () => workers.size > 0,
+  )
   pi.registerCommand('subagents', {
     description: 'Inspect, message, close and configure subagents',
     async handler(_, ctx) {

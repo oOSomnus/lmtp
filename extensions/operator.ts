@@ -12,7 +12,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { Type } from 'typebox'
 import { type Board, type Job, type Letter } from '../src/kanban.js'
 import { dir, type Config } from '../src/home.js'
-import { bundle, install, commands } from '../src/pstack.js'
+import { bundle, install, commands, workspace } from '../src/pstack.js'
 import { result } from '../src/common.js'
 import type { Activity } from '../src/session-data.js'
 import { memory } from './memory.js'
@@ -31,6 +31,7 @@ export async function operate(
   parentSignal: AbortSignal,
   bili?: ExtensionFactory,
 ): Promise<Letter> {
+  const state = workspace(ctx.cwd)
   const failure = new AbortController()
   const signal = AbortSignal.any([parentSignal, failure.signal])
   if (!cfg.pstack || !cfg.subagents.enabled)
@@ -113,8 +114,8 @@ export async function operate(
     })
     memory(pi, cfg)
     if (cfg.search.enabled) search(pi, cfg.search)
-    if (cfg.teamKit) teamKit(pi)
-    pstack(pi, undefined, true)
+    if (cfg.teamKit) teamKit(pi, state)
+    pstack(pi, undefined, true, state)
     busy = subagents(pi, cfg, activity, bili)
     pi.on('before_agent_start', (e) => ({
       systemPrompt:
@@ -173,7 +174,7 @@ export async function operate(
     noExtensions: true,
     noContextFiles: true,
     noSkills: true,
-    additionalSkillPaths: [dir('agent', 'skills'), join(process.env.LMTP_PSTACK!, 'skills')],
+    additionalSkillPaths: [dir('agent', 'skills'), join(state, 'skills')],
     extensionFactories: [operator, ...(bili ? [bili] : []), context(cfg)],
   })
   await loader.reload()

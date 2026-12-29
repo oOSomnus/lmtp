@@ -18,15 +18,15 @@ import { dir, root } from './home.js'
 import { commands } from './pstack.js'
 
 const reserved = new Set([...commands.keys(), 'create-skill', 'control-ui', 'control-cli', 'deslop'])
-function bases() {
-  const roots = { workspace: join(process.env.LMTP_WORKSPACE!, 'skills'), global: dir('agent', 'skills') }
+function bases(state = process.env.LMTP_WORKSPACE!) {
+  const roots = { workspace: join(state, 'skills'), global: dir('agent', 'skills') }
   for (const path of Object.values(roots))
     if (!realpathSync(path).startsWith(realpathSync(root) + sep))
       throw Error('Skills must stay inside LMTP_HOME')
   return roots
 }
-export function inventory() {
-  return Object.entries(bases()).flatMap(([scope, base]) =>
+export function inventory(state?: string) {
+  return Object.entries(bases(state)).flatMap(([scope, base]) =>
     loadSkillsFromDir({ dir: base, source: scope }).skills.map(({ name, filePath }) => ({
       name,
       filePath,
@@ -34,12 +34,12 @@ export function inventory() {
     })),
   )
 }
-function location(name: string, global: boolean) {
+function location(name: string, global: boolean, state?: string) {
   if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(name) || name.length > 64 || reserved.has(name))
     throw Error('Invalid or reserved skill name')
   const scope = global ? 'global' : 'workspace'
-  const path = join(bases()[scope], name)
-  for (const s of inventory())
+  const path = join(bases(state)[scope], name)
+  for (const s of inventory(state))
     if (s.name === name && s.filePath !== join(path, 'SKILL.md'))
       throw Error('Duplicate skill: ' + s.filePath)
   return path
@@ -65,18 +65,21 @@ function inspect(path: string, name: string) {
   }
   return { name, path, revision: hash.digest('hex') }
 }
-export function checkSkill(name: string, global = false) {
-  return inspect(location(name, global), name)
+export function checkSkill(name: string, global = false, state?: string) {
+  return inspect(location(name, global, state), name)
 }
 
-export function saveSkill(p: {
-  name: string
-  global?: boolean
-  revision?: string
-  content: string
-  files?: { path: string; content: string }[]
-}) {
-  const path = location(p.name, !!p.global)
+export function saveSkill(
+  p: {
+    name: string
+    global?: boolean
+    revision?: string
+    content: string
+    files?: { path: string; content: string }[]
+  },
+  state?: string,
+) {
+  const path = location(p.name, !!p.global, state)
   const tmp = mkdtempSync(join(dir('plugins', 'skill-creator'), 'draft-'))
   const draft = join(tmp, p.name)
   let backup: string | undefined

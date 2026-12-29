@@ -1,9 +1,10 @@
+import { expose } from '../src/web.js'
 import { lineage, scopes, indexFor, beforeGit, afterGit } from '../src/lineage.js'
 import { CancellableLoader } from '@earendil-works/pi-tui'
 import { Type } from 'typebox'
 
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent'
-import { inventory, manageMemory } from '../src/memory-manager.js'
+import { inventory, manageMemory, applyMemoryAction } from '../src/memory-manager.js'
 import { configureMemory } from '../src/memory-settings.js'
 import { result } from '../src/common.js'
 import type { Config } from '../src/home.js'
@@ -314,13 +315,13 @@ export function memory(pi: ExtensionAPI, cfg: Config, child: boolean | 'tree' = 
       return result(outcome)
     },
   })
-  async function command(ctx: ExtensionContext, kind: string, args: string) {
+  async function command(ctx: ExtensionContext, kind: string, args: string, panel = false) {
     const r = repo(ctx.cwd)
     if (!r) return 'Requires a named Git branch'
     const valid = () => scope(ctx)?.local === r.local
     const dream = kind === 'dream'
     const change = args === 'on' || args === 'off'
-    const interactive = ctx.mode === 'tui' && ctx.hasUI
+    const interactive = !panel && ctx.mode === 'tui' && ctx.hasUI
     if (args === 'status' || (!interactive && !dream && !args)) return statusReport(r, cfg, dream)
     if (!dream && (args === 'manage' || !args) && interactive) {
       const prefs = preferences(r, cfg)
@@ -337,7 +338,7 @@ export function memory(pi: ExtensionAPI, cfg: Config, child: boolean | 'tree' = 
         reviewer(ctx),
       )
     }
-    if (!dream && args === 'on' && ctx.mode === 'tui' && ctx.hasUI) {
+    if (!dream && args === 'on' && interactive) {
       const { llm } = settings().cfg
       if (!configuredLLM(llm) && !(await configureMemory(ctx))) return 'Cancelled'
       if (repo(ctx.cwd)?.local !== r.local) throw Error('Branch changed')
@@ -349,7 +350,7 @@ export function memory(pi: ExtensionAPI, cfg: Config, child: boolean | 'tree' = 
     }
     if (!preferences(r, cfg).enabled) return 'Memory disabled. Use /memory on'
     if (!dream && args === 'clear') {
-      if (ctx.mode !== 'tui' || !ctx.hasUI) throw Error('Branch clearing requires an interactive terminal')
+      if (!interactive) throw Error('Branch clearing requires an interactive terminal')
       const api = await waitForMemory(ctx, 'Connecting to Hindsight · ' + r.branch, service)
       if (!api) return 'Stopped waiting for memory'
       const { local } = await scopes(api, r)
@@ -394,6 +395,57 @@ export function memory(pi: ExtensionAPI, cfg: Config, child: boolean | 'tree' = 
     if (args.startsWith('search ')) return JSON.stringify(await recall(ready, args.slice(7)))
     return 'Open /memory to manage saved knowledge or ask the agent to search it.'
   }
+  let memoryView: Awaited<ReturnType<typeof inventory>> | undefined
+  let openedBranch: string | undefined
+  expose(pi, 'memory', async (ctx, { action, text, id }) => {
+    const r = repo(ctx.cwd)
+    if (!r) throw Error('Requires a named Git branch')
+    if (action === 'inventory') {
+      if (!configuredLLM(settings().cfg.llm)) throw Error('Configure Hindsight via /lmtp-settings → Memory')
+      memoryView = await inventory(r, await service())
+      openedBranch = r.local
+      return {
+        shared: memoryView.shared,
+        branches: memoryView.rows.map(({ r, ids, count, deleted, updated, busy }) => ({
+          branch: r.branch,
+          ids,
+          count,
+          deleted,
+          updated,
+          busy,
+        })),
+      }
+    }
+    if (['details', 'document', 'delete', 'consolidate', 'promote'].includes(action)) {
+      const view = memoryView
+      if (!view || openedBranch !== r.local) throw Error('Refresh branch inventory')
+      const row = view.rows.find((t) => t.r.branch === id)
+      if (id && !row) throw Error('Unknown branch')
+      const bank = row?.bank ?? view.global
+      if (action === 'details')
+        return {
+          documents: await bank.documents(),
+          operations: await bank.operations(),
+          audit: row ? history(row.r, bank.owner) : '',
+        }
+      if (action === 'document') {
+        if (!(await bank.documents()).some((d) => d.id === text)) throw Error('Unknown document')
+        return (await bank.document(text)).original_text
+      }
+      if (!row) throw Error('Select a branch')
+      return applyMemoryAction(
+        row,
+        view,
+        action,
+        () => repo(ctx.cwd)?.local === r.local,
+        () => configured.clear(),
+        reviewer(ctx),
+      )
+    }
+    if (text === 'on' && !configuredLLM(settings().cfg.llm))
+      throw Error('Configure Hindsight via /lmtp-settings → Memory')
+    return command(ctx, action === 'dream' ? 'dream' : 'memory', text || 'status', true)
+  })
   pi.registerCommand('memory', {
     description: 'Manage repository memory',
     async handler(args, ctx) {

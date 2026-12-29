@@ -19,6 +19,8 @@ npm test
 
 | Command | Requirements |
 | --- | --- |
+| `npm run test:web` | Checks Git operations, session isolation, liveness and recovery with temporary data. |
+| `npm run test:web:e2e` | Run `npm run build` first. Requires local loopback and Playwright Chromium. Set `CHROMIUM_PATH` to a local browser executable or install it with `cd web && npx playwright install chromium`. Uses a local mock provider. |
 | `npm run test:plugins` | Real upstream resources and mock models. Append `-- /path/to/archive.tar.gz` for offline use, otherwise it downloads the pinned archive from GitHub. |
 | `npm run test:terminal` | Unix, Python 3 and PTY. Uses the mock provider for async questions and a real 10-second loop. |
 | `npm run test:ui -- /path/to/chromium` | Local Chromium and a loopback port. Checks screenshot, accessibility tree and private profile cleanup. |

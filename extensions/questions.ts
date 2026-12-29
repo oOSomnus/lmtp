@@ -1,3 +1,4 @@
+import { expose, webEnabled } from '../src/web.js'
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent'
 import { Input, matchesKey, truncateToWidth, wrapTextWithAnsi } from '@earendil-works/pi-tui'
 import { Type } from 'typebox'
@@ -155,6 +156,61 @@ export function questions(pi: ExtensionAPI, activity: Activity) {
     } else if (t.status === 'waiting_input') tasks.update({ id: t.id, status: b.previous })
     activity.tasks.refresh(ctx)
   }
+  async function respond(ctx: ExtensionContext, b: Batch, answers: Answer[]) {
+    if (
+      b.answers ||
+      answers.length !== b.questions.length ||
+      answers.some((a) => !Array.isArray(a.selected) || (!a.selected.length && !a.custom?.trim()))
+    )
+      throw Error('Incomplete or expired answers')
+    b.answers = answers
+    store.save(b)
+    try {
+      task(ctx, b)
+    } catch (e) {
+      ctx.ui.notify(String(e), 'warning')
+    }
+    status(ctx)
+    if (b.loop && !pending().some((q) => q.loop === b.loop)) activity.waiting.delete(b.loop)
+    const text = JSON.stringify({
+      id: b.id,
+      agent_id: b.agent_id,
+      loop: b.loop,
+      questions: b.questions,
+      answers,
+    })
+    let forwarded = false
+    if (b.agent_id && activity.deliver) {
+      try {
+        await activity.deliver(b.agent_id, text)
+        forwarded = true
+      } catch {
+        ctx.ui.notify('Worker unavailable. Returning the answer to the parent.', 'warning')
+      }
+    }
+    const waiter = waiters.get(b.id)
+    if (waiter) waiter(forwarded ? 'Answer delivered to ' + b.agent_id : text)
+    else if (!forwarded)
+      pi.sendMessage(
+        { customType: 'lmtp-answer', content: text, display: true },
+        { deliverAs: 'followUp', triggerTurn: true },
+      )
+  }
+  expose(
+    pi,
+    'questions',
+    async (ctx, { action, id, answers }) => {
+      if (action === 'answer') {
+        const batch = pending().find((b) => b.id === id)
+        if (!batch) throw Error('Question expired')
+        await respond(ctx, batch, answers)
+        hide?.()
+        hide = undefined
+      }
+      return pending()
+    },
+    () => pending().length > 0,
+  )
   function show(ctx: ExtensionContext) {
     if (hide) return
     const b = pending()[0]
@@ -179,38 +235,7 @@ export function questions(pi: ExtensionAPI, activity: Activity) {
         if (closed) return
         hide = undefined
         if (!answers) return
-        b.answers = answers
-        store.save(b)
-        try {
-          task(ctx, b)
-        } catch (e) {
-          ctx.ui.notify(String(e), 'warning')
-        }
-        status(ctx)
-        if (b.loop && !pending().some((q) => q.loop === b.loop)) activity.waiting.delete(b.loop)
-        const text = JSON.stringify({
-          id: b.id,
-          agent_id: b.agent_id,
-          loop: b.loop,
-          questions: b.questions,
-          answers,
-        })
-        let forwarded = false
-        if (b.agent_id && activity.deliver) {
-          try {
-            await activity.deliver(b.agent_id, text)
-            forwarded = true
-          } catch {
-            ctx.ui.notify('Worker unavailable. Returning the answer to the parent.', 'warning')
-          }
-        }
-        const waiter = waiters.get(b.id)
-        if (waiter) waiter(forwarded ? 'Answer delivered to ' + b.agent_id : text)
-        else if (!forwarded)
-          pi.sendMessage(
-            { customType: 'lmtp-answer', content: text, display: true },
-            { deliverAs: 'followUp', triggerTurn: true },
-          )
+        await respond(ctx, b, answers)
         if (pending().length) show(ctx)
       })
       .catch((e) => {
@@ -219,7 +244,7 @@ export function questions(pi: ExtensionAPI, activity: Activity) {
       })
   }
   pi.on('session_start', (_, ctx) => {
-    if (ctx.mode !== 'tui') return
+    if (ctx.mode !== 'tui' && !webEnabled(pi)) return
     store.open(ctx)
     for (const b of pending()) if (b.loop) activity.waiting.add(b.loop)
     status(ctx)
@@ -248,7 +273,8 @@ export function questions(pi: ExtensionAPI, activity: Activity) {
       agent_id: Type.Optional(Type.String()),
     }),
     async execute(_, p, s, u, ctx) {
-      if (!ctx.hasUI || ctx.mode !== 'tui') return result('Interaction unavailable. No answer.')
+      if (!webEnabled(pi) && (!ctx.hasUI || ctx.mode !== 'tui'))
+        return result('Interaction unavailable. No answer.')
       for (const q of p.questions) {
         if (['single', 'multiple'].includes(q.type) && !q.options?.length) throw Error('Options required')
         if (new Set(q.options?.map((o) => o.label)).size !== (q.options?.length ?? 0))
@@ -267,7 +293,7 @@ export function questions(pi: ExtensionAPI, activity: Activity) {
       store.save(b)
       if (b.loop) activity.waiting.add(b.loop)
       status(ctx)
-      show(ctx)
+      if (!webEnabled(pi)) show(ctx)
       return result(b.id)
     },
   })

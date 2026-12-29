@@ -5,7 +5,7 @@ import { result } from '../src/common.js'
 import { skillCommands } from '../src/skill-commands.js'
 import { inventory, checkSkill, saveSkill } from '../src/skills.js'
 
-export function skillCreator(pi: ExtensionAPI) {
+export function skillCreator(pi: ExtensionAPI, state = process.env.LMTP_WORKSPACE!) {
   const common = { name: Type.String(), global: Type.Optional(Type.Boolean()) }
   const created = new Map<string, string>()
   skillCommands(
@@ -14,7 +14,7 @@ export function skillCreator(pi: ExtensionAPI) {
     new Map([['create-skill', 'create-skill']]),
     async (_, __, args) =>
       'Create or maintain a reusable lmtp skill with save_skill. Use workspace scope unless explicitly asked for global. Choose a lowercase kebab-case name. Supply SKILL.md with YAML name and description, triggers, concise instructions and relative links to companion files. For updates read the existing skill and pass its check_skill revision. Preserve user edits. Test a representative case and report how to invoke it with /skill:<name>. Keep all artifacts under ' +
-      process.env.LMTP_WORKSPACE +
+      state +
       '.\n' +
       args,
   )
@@ -24,7 +24,7 @@ export function skillCreator(pi: ExtensionAPI) {
     description: 'Validate a user skill and return its revision and directory.',
     parameters: Type.Object(common),
     async execute(_, p) {
-      return result(JSON.stringify(checkSkill(p.name, p.global)))
+      return result(JSON.stringify(checkSkill(p.name, p.global, state)))
     },
   })
   pi.registerTool({
@@ -39,7 +39,7 @@ export function skillCreator(pi: ExtensionAPI) {
       files: Type.Optional(Type.Array(Type.Object({ path: Type.String(), content: Type.String() }))),
     }),
     async execute(_, p) {
-      const info = saveSkill(p)
+      const info = saveSkill(p, state)
       created.set(p.name, info.path + '/SKILL.md')
       return result(JSON.stringify(info))
     },
@@ -48,7 +48,7 @@ export function skillCreator(pi: ExtensionAPI) {
     description: 'List user skills',
     async handler(_, ctx) {
       ctx.ui.notify(
-        inventory()
+        inventory(state)
           .map((s) => s.scope + ' · ' + s.name + ' · ' + s.filePath)
           .join('\n') || 'No user skills',
       )
@@ -58,7 +58,7 @@ export function skillCreator(pi: ExtensionAPI) {
     description: 'Validate a skill by name [--global]',
     async handler(args, ctx) {
       const [name, scope] = args.trim().split(/\s+/)
-      ctx.ui.notify(JSON.stringify(checkSkill(name, scope === '--global')))
+      ctx.ui.notify(JSON.stringify(checkSkill(name, scope === '--global', state)))
     },
   })
   // Pi rebuilds its menu on reload. Make new names callable in this session immediately.

@@ -8,8 +8,12 @@ export function usingPstack(ctx: ExtensionContext) {
   return ctx.sessionManager.getBranch().some((e) => e.type === 'custom' && e.customType === 'lmtp-pstack')
 }
 
-export function pstack(pi: ExtensionAPI, workerSessions?: string, kanban = false) {
-  const state = process.env.LMTP_PSTACK!
+export function pstack(
+  pi: ExtensionAPI,
+  workerSessions?: string,
+  kanban = false,
+  state = process.env.LMTP_PSTACK!,
+) {
   pi.on('before_agent_start', (event, ctx) => {
     if (workerSessions === undefined && !usingPstack(ctx)) return
     const tools = pi.getActiveTools()

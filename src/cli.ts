@@ -12,6 +12,7 @@ isolate()
 configureNetwork()
 const cfg = configuration()
 let args = process.argv.slice(2)
+const web = args[0] === 'web' ? (await import('./web-cli.js')).webArgs(args.slice(1)) : undefined
 if (args[0] === 'update' || args[0] === 'self-update') {
   const { updatePi, updateTarget } = await import('./update.js')
   try {
@@ -74,7 +75,7 @@ if (process.stdin.isTTY && process.stdout.isTTY) {
   }
 }
 const { plugins } = await import('./plugins.js')
-const factories = await plugins(cfg, showStartup)
+const factories = web ? [] : await plugins(cfg, showStartup)
 const flags = ['--no-context-files', '--no-skills', '--skill', dir('agent', 'skills')]
 if (cfg.pstack || cfg.skillCreator || cfg.teamKit) {
   const { bundle, workspace } = await import('./pstack.js')
@@ -101,7 +102,8 @@ if (
   console.error = routeBiliDiagnostics(join(dir('bili'), 'diagnostics.log'), report)
 }
 try {
-  await main(command ? args : [...flags, ...args], { extensionFactories: factories })
+  if (web) await (await import('./web-cli.js')).launch(web)
+  else await main(command ? args : [...flags, ...args], { extensionFactories: factories })
 } finally {
   console.error = report
 }

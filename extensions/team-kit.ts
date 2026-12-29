@@ -38,11 +38,10 @@ export async function installKit() {
     },
   )
 }
-export function teamKit(pi: ExtensionAPI) {
+export function teamKit(pi: ExtensionAPI, state = process.env.LMTP_WORKSPACE!) {
   async function prepare() {
     await installKit()
-    for (const k of ['cli', 'ui'])
-      mkdirSync(join(process.env.LMTP_WORKSPACE!, 'artifacts', k), { recursive: true })
+    for (const k of ['cli', 'ui']) mkdirSync(join(state!, 'artifacts', k), { recursive: true })
   }
   pi.registerTool({
     name: 'team_kit',
@@ -53,12 +52,12 @@ export function teamKit(pi: ExtensionAPI) {
       const path = kitCommands.get(p.name)
       if (!path) throw Error('Unknown TeamKit skill')
       await prepare()
-      return result(readFileSync(join(kit, path), 'utf8') + '\nWorkspace: ' + process.env.LMTP_WORKSPACE)
+      return result(readFileSync(join(kit, path), 'utf8') + '\nWorkspace: ' + state)
     },
   })
   skillCommands(pi, 'TeamKit', kitCommands, async (name, path, args) => {
     await prepare()
     const file = join(kit, path)
-    return `<skill name="${name}" location="${file}">\n${readFileSync(file, 'utf8')}\n</skill>\nWorkspace: ${process.env.LMTP_WORKSPACE}\n${args}`
+    return `<skill name="${name}" location="${file}">\n${readFileSync(file, 'utf8')}\n</skill>\nWorkspace: ${state}\n${args}`
   })
 }

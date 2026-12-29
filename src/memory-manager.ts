@@ -354,6 +354,45 @@ function table(
     }
   })
 }
+export async function applyMemoryAction(
+  t: Row,
+  view: Summary,
+  action: string,
+  valid: () => boolean,
+  invalidated: () => void,
+  review?: Parameters<typeof promote>[4],
+) {
+  if (!valid()) throw Error('Repository or branch changed')
+  const { r, bank } = t
+  let result: string
+  if (action === 'delete') {
+    result = await clearBranch(r, bank, valid, async () => {
+      const current = pending(r, t.ids, bank.owner)
+      if (
+        current.count !== t.count ||
+        current.unfinished !== t.unfinished ||
+        t.snapshot !== snapshot(await bank.documents())
+      )
+        throw Error('Documents or promotion progress changed, refresh and retry')
+      return true
+    })
+    invalidated()
+  } else if (action === 'promote') {
+    if (
+      t.deleted ||
+      r.branch.startsWith(':worktree/') ||
+      !git(r.cwd, 'rev-parse', '--verify', 'refs/heads/' + r.branch)
+    )
+      result = 'Skipped · branch unavailable'
+    else result = await promote(r, bank, view.global, valid, review)
+  } else {
+    const operation = await bank.consolidate()
+    audit(r, { operation, scope: 'branch' }, bank.owner)
+    result = 'Dream submitted · ' + operation
+  }
+
+  return result
+}
 export async function manageMemory(
   ui: UI,
   root: Repo,
@@ -433,33 +472,8 @@ export async function manageMemory(
             action + ' ' + (i + 1) + '/' + targets.length + ' · ' + t.r.branch + ' · Esc cancels remaining',
           )
           try {
-            const { r, bank } = t
-            let result: string
-            if (action === 'delete') {
-              result = await clearBranch(r, bank, valid, async () => {
-                const current = pending(r, t.ids, bank.owner)
-                if (
-                  current.count !== t.count ||
-                  current.unfinished !== t.unfinished ||
-                  t.snapshot !== snapshot(await bank.documents())
-                )
-                  throw Error('Documents or promotion progress changed, refresh and retry')
-                return true
-              })
-              invalidated()
-            } else if (action === 'promote') {
-              if (
-                t.deleted ||
-                r.branch.startsWith(':worktree/') ||
-                !git(r.cwd, 'rev-parse', '--verify', 'refs/heads/' + r.branch)
-              )
-                result = 'Skipped · branch unavailable'
-              else result = await promote(r, bank, view.global, valid, review)
-            } else {
-              const operation = await bank.consolidate()
-              audit(r, { operation, scope: 'branch' }, bank.owner)
-              result = 'Dream submitted · ' + operation
-            }
+            const result = await applyMemoryAction(t, view, action, valid, invalidated, review)
+            const r = t.r
             results.push(r.branch + ' · ' + result)
           } catch (e) {
             results.push(t.r.branch + ' · ' + String(e))

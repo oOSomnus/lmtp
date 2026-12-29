@@ -27,6 +27,20 @@ mkdir -p "$HOME/.local/bin"
 ln -s "$PWD/dist/src/cli.js" "$HOME/.local/bin/lmtp"
 ```
 
+## Browser workspace
+
+After building, run `lmtp web` from a trusted project or `node dist/src/cli.js web` from this checkout. Enter the per-launch password printed in the terminal when the browser opens. The server listens on loopback port 30141 by default.
+
+```sh
+lmtp web --project /path/to/project --port 30141 --no-open
+```
+
+Use the sidebar to switch projects, sessions and worktrees. The left rail opens Kanban, subagents, tasks, questions, loops, memory, Git and extension preferences. On narrow screens, tap the board icon on the right and scroll the tabs horizontally. Use `/lmtp-settings` in chat for the full LMTP extension settings.
+
+The browser and terminal share `LMTP_HOME`. Avoid concurrent edits to a session. Closing the board leaves jobs running. Stop the server with Ctrl+C and reopen the board on the original branch to recover unfinished work. Read the [branch memory guide](docs/memory.md) before enabling memory. Agents, board jobs and terminals can modify files and execute local commands. Model calls can incur charges.
+
+Run `npm run build:cli` for the terminal alone. The full build installs web dependencies from `web/package-lock.json`. The frontend incorporates [pi-web 0.26.1](https://github.com/agegr/pi-web/tree/b23d9973c5c92431c52dd30d8a3d97395daad5ce) under its [MIT license](web/LICENSE).
+
 ## What runs by default
 
 - Use `/logo` to preview the startup logo. Press ↑↓ to change lettering, ←→ to change colors, Enter to save or Esc to cancel.
