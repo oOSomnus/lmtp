@@ -18,15 +18,18 @@ npm test
 ## Choose integration tests for your change
 
 | Command | Requirements |
+| `npm run test:runtime` | Offline runtime tests. Use `npm run test:runtime:recovery` for recovery cases or `npm run benchmark:runtime` for benchmarks. |
 | --- | --- |
 | `npm run test:web` | Checks Git operations, session isolation, liveness and recovery with temporary data. |
-| `npm run test:web:e2e` | Run `npm run build` first. Requires local loopback and Playwright Chromium. Set `CHROMIUM_PATH` to a local browser executable or install it with `cd web && npx playwright install chromium`. Uses a local mock provider. |
+| `npm run test:web:e2e` | Run `npm run build` first. Requires local loopback and Playwright Chromium. Set `CHROMIUM_PATH` to a local browser executable or install it with `(cd web && npx playwright install chromium)`. Uses a local mock provider. |
 | `npm run test:plugins` | Real upstream resources and mock models. Append `-- /path/to/archive.tar.gz` for offline use, otherwise it downloads the pinned archive from GitHub. |
 | `npm run test:terminal` | Unix, Python 3 and PTY. Uses the mock provider for async questions and a real 10-second loop. |
 | `npm run test:ui -- /path/to/chromium` | Local Chromium and a loopback port. Checks screenshot, accessibility tree and private profile cleanup. |
 | `npm run test:memory` | Real Hindsight and embedded PostgreSQL with temporary data and a mock provider. Requires [memory dependencies](docs/memory.md). |
 | `npm run test:bili` | Bundled Bili and a local loopback port. |
 | `npm run test:gortex` | Gortex, a temporary Unix socket and a separate index. |
+
+For the standalone frontend suite, follow the [browser regression guide](web/e2e/README.md).
 
 The memory and Gortex tests may download dependencies. To reuse local artifacts, append `-- /path/to/venv` to the memory command or `-- /path/to/gortex` to the Gortex command. Use a disposable virtual environment because setup can install packages into it.
 

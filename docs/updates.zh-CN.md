@@ -12,7 +12,14 @@ npm ci --ignore-scripts
 npm test
 ```
 
-该流程安装当前锁文件指定的版本。构建后请重启 lmtp。只要路径不变，已有的 CLI 软链接仍可使用。
+以上步骤按锁文件安装依赖并重新构建 CLI。如果使用浏览器工作台，还需执行以下命令更新网页依赖并构建前端。
+
+```sh
+npm --prefix web ci --include=dev
+npm run build:web
+```
+
+重启 lmtp。只要源码目录路径不变，已有 CLI 软链接仍可使用。
 
 ## 单独更新 Pi
 

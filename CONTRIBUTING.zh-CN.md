@@ -18,15 +18,18 @@ npm test
 ## 按改动选择集成测试
 
 | 命令 | 运行条件 |
+| `npm run test:runtime` | 离线运行时测试。用 `npm run test:runtime:recovery` 测试恢复流程，用 `npm run benchmark:runtime` 运行基准测试。 |
 | --- | --- |
 | `npm run test:web` | 使用临时数据验证 Git 操作、会话隔离、保活和恢复。 |
-| `npm run test:web:e2e` | 先运行 `npm run build`。使用本机回环、模拟模型和 Playwright Chromium。可设置 `CHROMIUM_PATH` 指向本地浏览器，或用 `cd web && npx playwright install chromium` 安装。 |
+| `npm run test:web:e2e` | 先运行 `npm run build`。使用本机回环、模拟模型和 Playwright Chromium。可设置 `CHROMIUM_PATH` 指向本地浏览器，或用 `(cd web && npx playwright install chromium)` 安装。 |
 | `npm run test:plugins` | 真实上游资源和模拟模型。可附加 `-- /path/to/archive.tar.gz` 复用固定版本归档，否则从 GitHub 下载。 |
 | `npm run test:terminal` | Unix、Python 3 和 PTY，使用模拟模型验证异步问答和真实 10 秒循环。 |
 | `npm run test:ui -- /path/to/chromium` | 本地 Chromium、回环端口，验证截图、辅助功能树和独立用户目录清理。 |
 | `npm run test:memory` | 使用真实 Hindsight 和嵌入式 PostgreSQL、临时数据及模拟供应商。需要[记忆依赖](docs/memory.zh-CN.md)。 |
 | `npm run test:bili` | 使用项目依赖中的 Bili 和本机回环端口。 |
 | `npm run test:gortex` | 使用 Gortex、临时 Unix 套接字和独立索引。 |
+
+独立前端测试请参阅[浏览器回归测试指南](web/e2e/README.md)。
 
 记忆和 Gortex 测试可能下载依赖。如需复用本地资源，可在记忆测试命令后加 `-- /path/to/venv`，或在 Gortex 测试命令后加 `-- /path/to/gortex`。安装脚本可能向虚拟环境写入依赖，请使用可丢弃的测试环境。
 

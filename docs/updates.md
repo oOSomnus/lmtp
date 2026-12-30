@@ -12,7 +12,14 @@ npm ci --ignore-scripts
 npm test
 ```
 
-This installs the versions in the checkout's lockfile. Restart lmtp after the build. An existing symlink to the CLI continues to work at the same path.
+This rebuilds the CLI using the locked dependencies. If you use the browser workspace, also run the following commands to refresh its dependencies and build.
+
+```sh
+npm --prefix web ci --include=dev
+npm run build:web
+```
+
+Restart lmtp. Existing CLI symlinks still work if the checkout path is unchanged.
 
 ## Update Pi independently
 
