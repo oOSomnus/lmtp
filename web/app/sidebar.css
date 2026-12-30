@@ -192,7 +192,7 @@
   right: var(--session-tree-inset-right);
   left: var(--session-tree-inset-left);
   padding: 0 4px 0 20px;
-  border-radius: 7px;
+  border-radius: var(--control-radius);
   cursor: pointer;
   overflow: hidden;
 }
@@ -407,7 +407,7 @@ a.session-tree-main {
   width: calc(var(--row-action-size) + 4px);
   height: calc(var(--row-action-size) + 4px);
   padding: 2px;
-  border-radius: 8px;
+  border-radius: var(--control-radius);
   background-clip: content-box;
   color: var(--text-dim);
 }
@@ -601,7 +601,7 @@ a.session-tree-main {
   padding: 0 8px;
   box-sizing: border-box;
   border: 1px solid var(--accent);
-  border-radius: 5px;
+  border-radius: var(--radius-small);
   outline: none;
   background: var(--bg);
   color: var(--text);
@@ -635,7 +635,7 @@ a.session-tree-main {
   gap: 4px;
   height: 24px;
   padding: 0 10px;
-  border-radius: 6px;
+  border-radius: var(--control-radius);
   font-size: 12px;
   white-space: nowrap;
   cursor: pointer;
@@ -678,7 +678,7 @@ a.session-tree-main {
   left: var(--session-tree-inset-left);
   gap: 2px;
   padding: 0 4px 0 0;
-  border-radius: 7px;
+  border-radius: var(--control-radius);
   -webkit-user-select: none;
   user-select: none;
   -webkit-touch-callout: none;
@@ -707,7 +707,7 @@ a.session-tree-main {
   position: absolute;
   right: var(--session-tree-inset-right);
   left: var(--session-tree-inset-left);
-  border-radius: 7px;
+  border-radius: var(--control-radius);
   background: color-mix(in srgb, var(--bg-panel) 55%, transparent);
   pointer-events: none;
 }
@@ -963,7 +963,7 @@ a.session-tree-main {
   gap: 3px;
   min-width: 0;
   padding: 0 4px 0 5px;
-  border-radius: 7px;
+  border-radius: var(--control-radius);
   color: var(--text-dim);
   font-size: 12px;
   text-align: left;
@@ -1231,7 +1231,7 @@ a.session-tree-main {
   margin: 0 0 0 7px;
   padding: 2px 4px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--control-radius);
   background: transparent;
   color: var(--text);
   font-family: var(--font-mono);
@@ -1443,7 +1443,7 @@ a.session-tree-main {
   padding: 0 5px;
   overflow: hidden;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--control-radius);
   background: transparent;
   color: var(--text-muted);
   font: inherit;
@@ -1501,7 +1501,7 @@ a.session-tree-main {
   min-width: 18px;
   max-width: 24px;
   height: var(--row-button);
-  border-radius: 6px;
+  border-radius: var(--control-radius);
 }
 
 /* Under that row (or the whole files tab): the head, then the tree filling
@@ -1527,7 +1527,7 @@ a.session-tree-main {
   padding: 0 10px;
   box-sizing: border-box;
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: var(--control-radius);
   background: var(--bg);
   color: var(--text);
   font: inherit;
@@ -1610,7 +1610,7 @@ a.session-tree-main {
   height: 26px;
   padding: 0 6px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--control-radius);
   background: transparent;
   color: var(--text-muted);
   font-size: 12px;
@@ -1638,7 +1638,7 @@ a.session-tree-main {
   margin-left: auto;
   padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--control-radius);
   background: transparent;
   color: var(--text-dim);
   cursor: pointer;
@@ -1717,7 +1717,7 @@ a.session-tree-main {
   height: 32px;
   padding: 0;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--control-radius);
   background: transparent;
   color: var(--text-dim);
   cursor: pointer;

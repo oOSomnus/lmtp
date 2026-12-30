@@ -689,7 +689,7 @@ html.dark {
 
 .web-login-brand img {
   flex-shrink: 0;
-  border-radius: 8px;
+  border-radius: var(--control-radius);
 }
 
 .web-login-brand h1 {
@@ -776,7 +776,7 @@ html.dark .web-login-error {
   min-height: 32px;
   padding: 7px 14px;
   border: none;
-  border-radius: 8px;
+  border-radius: var(--control-radius);
   background: var(--accent);
   color: var(--accent-contrast);
   cursor: pointer;
@@ -921,7 +921,7 @@ html.dark .web-login-error {
   flex: 0 0 24px;
   padding: 0;
   border: 1px solid var(--terminal-button-border);
-  border-radius: 5px;
+  border-radius: var(--radius-small);
   background: transparent;
   color: var(--terminal-muted);
   cursor: pointer;
@@ -1110,7 +1110,7 @@ html[data-keyboard-open] .terminal-extra-keys {
   background-color: color-mix(in srgb, var(--text-dim) 45%, transparent);
   background-clip: padding-box;
   border: 2px solid transparent;
-  border-radius: 5px;
+  border-radius: var(--radius-small);
 }
 /* Only ever set background-color here: the `background` shorthand resets
    background-clip and would snap the thumb to the full 10px on hover. */
@@ -1605,7 +1605,7 @@ pre, code {
   max-width: 100%;
   height: auto;
   margin: 8px 0;
-  border-radius: 6px;
+  border-radius: var(--control-radius);
 }
 /* Firefox draws its audio controls without a background (bare buttons on the
    page), Chrome inside a grey pill: both get the same frame from the theme. */
@@ -1627,11 +1627,11 @@ pre, code {
   max-width: min(640px, 100%);
   max-height: 360px;
   margin: 8px 0;
-  border-radius: 6px;
+  border-radius: var(--control-radius);
 }
 .markdown-body .markdown-inline-code {
   background: var(--bg-subtle);
-  border-radius: 5px;
+  border-radius: var(--radius-small);
   padding: 1px 5px;
   color: var(--text);
   font-family: var(--font-mono);
@@ -1658,7 +1658,7 @@ pre, code {
   height: 14px;
   margin: 0;
   border: 1px solid var(--border);
-  border-radius: 4px;
+  border-radius: var(--radius-small);
   background: var(--bg);
   display: inline-grid;
   place-content: center;
@@ -1688,7 +1688,7 @@ pre, code {
   margin: 8px 0;
   overflow: hidden;
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: var(--control-radius);
 }
 .markdown-table-wrap {
   width: 100%;
@@ -1856,7 +1856,7 @@ pre, code {
   padding: 7px 8px;
   overflow: auto;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--control-radius);
   background: var(--bg-panel);
   font-family: var(--font-mono);
   font-size: 11px;
@@ -1877,7 +1877,7 @@ pre, code {
   max-width: 100%;
   margin: 6px 0;
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: var(--control-radius);
   overflow: hidden;
   background: var(--bg);
   box-shadow: 0 1px 0 color-mix(in srgb, var(--border) 42%, transparent);
@@ -2016,7 +2016,7 @@ pre, code {
 }
 .markdown-code-action {
   border: 1px solid var(--border);
-  border-radius: 5px;
+  border-radius: var(--radius-small);
   padding: 2px 7px;
   background: var(--bg);
   color: var(--text-muted);
@@ -2154,7 +2154,7 @@ pre, code {
   max-width: 100%;
   max-height: 100%;
   object-fit: contain;
-  border-radius: 8px;
+  border-radius: var(--control-radius);
   box-shadow: 0 20px 60px rgba(0, 0, 0, 0.4);
 }
 
@@ -2170,7 +2170,7 @@ pre, code {
   height: 36px;
   padding: 0;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--control-radius);
   background: var(--bg-panel);
   color: var(--text-muted);
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.28);
@@ -2245,7 +2245,7 @@ pre, code {
   height: 24px;
   overflow: hidden;
   border: 1px solid var(--border);
-  border-radius: 5px;
+  border-radius: var(--radius-small);
   background: var(--bg);
 }
 .mermaid-zoom-stepper button,
@@ -2272,7 +2272,7 @@ pre, code {
 .mermaid-zoom-icon-button {
   flex: 0 0 24px;
   border: 1px solid var(--border);
-  border-radius: 5px;
+  border-radius: var(--radius-small);
 }
 .mermaid-zoom-stepper button:hover:not(:disabled),
 .mermaid-zoom-icon-button:hover {
@@ -2309,7 +2309,7 @@ pre, code {
 .mermaid-zoom-canvas {
   padding: 12px;
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: var(--control-radius);
   background: var(--bg-panel);
   margin: 0 auto;
   transition: width 0.15s ease;
@@ -2385,7 +2385,7 @@ pre, code {
   height: 24px;
   overflow: hidden;
   border: 1px solid var(--border);
-  border-radius: 5px;
+  border-radius: var(--radius-small);
 }
 
 .file-viewer-mode-button {
@@ -2639,7 +2639,7 @@ pre, code {
   gap: 3px;
   margin: -3px -4px;
   padding: 3px 4px;
-  border-radius: 5px;
+  border-radius: var(--radius-small);
   color: var(--accent);
   font-weight: 600;
   text-decoration: none;
@@ -2758,7 +2758,7 @@ pre, code {
   height: 30px;
   padding: 0 8px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--control-radius);
   background: var(--bg);
   color: var(--text);
   font-size: 12px;
@@ -3054,7 +3054,7 @@ pre, code {
   height: 29px;
   padding: 0 10px;
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: var(--control-radius);
   background: var(--bg-hover);
   color: var(--text-muted);
   font: inherit;
@@ -3082,7 +3082,7 @@ pre, code {
   height: 26px;
   padding: 0 6px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--control-radius);
   background: transparent;
 }
 
@@ -3308,7 +3308,7 @@ pre, code {
   box-sizing: border-box;
   flex: 0 0 24px;
   border: 1px solid var(--border);
-  border-radius: 5px;
+  border-radius: var(--radius-small);
   background: transparent;
   color: var(--text-muted);
   cursor: pointer;
@@ -3370,7 +3370,7 @@ pre, code {
 .markdown-file-preview pre {
   background: var(--bg-panel);
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--control-radius);
   padding: 12px 16px;
   overflow-x: auto;
   font-family: var(--font-mono);
@@ -3394,7 +3394,7 @@ pre, code {
   margin-bottom: 20px;
   padding: 14px 16px 12px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--control-radius);
   background: var(--bg-panel);
 }
 .markdown-frontmatter-title {
@@ -3543,7 +3543,7 @@ span.token.table {
   margin-inline-end: -4px;
   padding: 0;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--radius-small);
   background: transparent;
   color: var(--text-dim);
   cursor: pointer;

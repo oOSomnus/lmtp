@@ -1,4 +1,5 @@
 'use client'
+import { hitRate } from '@/lib/usage-display'
 import { useRef, type ReactNode } from 'react'
 import type { useI18n } from '@/hooks/useI18n'
 export type Q = {
@@ -12,8 +13,10 @@ export type Job = {
   sessionId?: string
   run?: number
   model?: string
+  effort?: string
   running?: boolean
   started?: number
+  archivedAt?: number
   created?: number
   id: string
   prompt: string
@@ -67,6 +70,7 @@ export type Data = {
       started: number
       ended?: number
       tokens: number
+      inputTokens?: number | null
       cached: number
       cost: number
     }[]
@@ -229,7 +233,7 @@ export function RuntimePanel({ runtime }: { runtime: Data['runtime'] }) {
             {r.agent || r.entry} · {r.status} · {new Date(r.started).toLocaleString()}
           </b>
           <small>
-            {r.tokens} tokens · {r.cached} cached · ${r.cost.toFixed(4)}
+            {r.tokens} tokens · {r.cached} cached {hitRate(r.cached, r.inputTokens)} · ${r.cost.toFixed(4)}
           </small>
           <small>
             {r.id} {r.parent && ' ← ' + r.parent}

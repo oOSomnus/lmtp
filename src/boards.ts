@@ -96,13 +96,16 @@ export class Boards {
           .prepare('SELECT path FROM projects ORDER BY rowid DESC')
           .all()
           .map((r) => String(r.path)),
-        ...this.jobs().map((j) => j.cwd),
+        ...this.jobs(true).map((j) => j.cwd),
       ]),
     ]
   }
-  jobs() {
+  jobs(includeArchived = false) {
     this.refresh()
-    return [...this.boards.values()].flatMap((b) => b.jobs()).sort((a, b) => b.updated - a.updated)
+    return [...this.boards.values()]
+      .flatMap((b) => b.jobs())
+      .filter((j) => includeArchived || !j.archivedAt)
+      .sort((a, b) => b.updated - a.updated)
   }
   board(id: string) {
     this.refresh()
@@ -176,14 +179,14 @@ export class Boards {
       return job
     })
   }
-  send(text: string, path = this.cwd, model?: string, expected?: string) {
+  send(text: string, path = this.cwd, model?: string, expected?: string, effort?: Job['effort']) {
     if (!text.trim()) throw Error('Empty request')
     const cwd = this.trustedProject(path),
       b = this.add(cwd),
       id = crypto.randomUUID()
     if (expected !== undefined && expected !== branchAt(cwd))
       throw Error('Branch changed. Refresh the project.')
-    return b.send(text, { model, sessionId: this.entry(id, cwd, text.trim()) }, id, cwd)
+    return b.send(text, { model, effort, sessionId: this.entry(id, cwd, text.trim()) }, id, cwd)
   }
   detail(id: string) {
     const existing = this.get(id)

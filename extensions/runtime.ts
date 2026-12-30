@@ -1,5 +1,5 @@
 import type { Config } from '../src/home.js'
-import { recentRuntime, fileVersion, observeFallback } from '../src/runtime.js'
+import { cacheSummary, recentRuntime, fileVersion, observeFallback } from '../src/runtime.js'
 import { createHash, randomUUID } from 'node:crypto'
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent'
 import { Type } from 'typebox'
@@ -109,7 +109,7 @@ export function runtime(
             : 'chat'
     sql
       .prepare(
-        'INSERT INTO runs(id,parent,entry,job,loop,agent,task,started,pid,status) VALUES(?,?,?,?,?,?,?,?,?,?)',
+        'INSERT INTO runs(id,parent,entry,job,loop,agent,task,started,pid,status,inputTokens) VALUES(?,?,?,?,?,?,?,?,?,?,0)',
       )
       .run(
         run,
@@ -183,8 +183,16 @@ export function runtime(
     cost += u.cost?.total ?? 0
     if (policy.maxCost > 0 && cost >= policy.maxCost) budget(ctx, 'Runtime cost limit')
     db(ctx)
-      .prepare('UPDATE runs SET tokens=tokens+?,cached=cached+?,cost=cost+? WHERE id=?')
-      .run(u.totalTokens ?? 0, u.cacheRead ?? 0, u.cost?.total ?? 0, run)
+      .prepare(
+        'UPDATE runs SET tokens=tokens+?,cached=cached+?,inputTokens=inputTokens+?,cost=cost+? WHERE id=?',
+      )
+      .run(
+        u.totalTokens ?? 0,
+        u.cacheRead ?? 0,
+        Number.isFinite(u.input + u.cacheRead + u.cacheWrite) ? u.input + u.cacheRead + u.cacheWrite : null,
+        u.cost?.total ?? 0,
+        run,
+      )
   })
   pi.on('agent_end', (e, ctx) => {
     const m = e.messages.at(-1)
@@ -207,7 +215,7 @@ export function runtime(
                 r.agent,
                 r.status,
                 r.tokens + ' tokens',
-                r.cached + ' cached',
+                r.cached + ' cached' + (cacheSummary(r) ? ' (' + cacheSummary(r) + ')' : ''),
                 '$' + Number(r.cost).toFixed(4),
               ]
                 .filter(Boolean)

@@ -36,9 +36,10 @@ export async function operate(
   const failure = new AbortController()
   const signal = AbortSignal.any([parentSignal, failure.signal])
   if (!cfg.pstack) throw Error('Enable pstack in /settings and restart LMTP.')
-  const model = j.model
-    ? ctx.modelRegistry.find(j.model.split('/')[0], j.model.slice(j.model.indexOf('/') + 1))
-    : ctx.model
+  const model =
+    j.model && j.model !== (ctx.model && ctx.model.provider + '/' + ctx.model.id)
+      ? ctx.modelRegistry.find(j.model.split('/')[0], j.model.slice(j.model.indexOf('/') + 1))
+      : ctx.model
   if (!model) throw Error('Select a model before retrying.')
   await install()
   signal.throwIfAborted()
@@ -100,6 +101,7 @@ export async function operate(
           call: message,
           tokens: m.usage.totalTokens,
           cached: m.usage.cacheRead,
+          inputTokens: m.usage.input + m.usage.cacheRead + m.usage.cacheWrite,
           cost: m.usage.cost.total,
           context: context.model?.contextWindow,
           failed: m.stopReason === 'error',
@@ -276,6 +278,7 @@ export async function operate(
     cwd,
     agentDir,
     model,
+    thinkingLevel: j.effort,
     resourceLoader: loader,
     sessionManager: manager,
   })

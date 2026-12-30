@@ -1,4 +1,6 @@
 "use client";
+import { projectLabels } from "@/lib/project-label";
+import { cacheRate } from "@/lib/usage-display";
 import { Lmtp } from "./Lmtp";
 
 import type { MessageKey } from "@/lib/i18n/types";
@@ -1829,6 +1831,8 @@ export function AppShell() {
   const chatCwd = selectedSession?.cwd ?? effectiveNewSessionCwd;
   const chatContext = chatCwd ? contextForCwd(sidebarNewSessionContext, chatCwd, newSessionMoveRef.current) : null;
   // A session just created has no projectKey until the session list answers.
+  const projectAliases = useMemo(() => new Map((sidebarNewSessionContext?.projects ?? []).flatMap(p => p.alias ? [[p.root,p.alias] as const] : [])), [sidebarNewSessionContext]);
+  const projectLabel = useMemo(() => projectLabels(sessionCatalog.map(s=>s.projectRoot ?? s.cwd), sidebarNewSessionContext?.homeDir,projectAliases), [sessionCatalog,sidebarNewSessionContext,projectAliases]);
   const chatProjectKey = selectedSession?.projectKey ?? chatContext?.project.key ?? null;
   const newSessionContextBar = selectedSession === null && chatContext ? (
     <NewSessionContextBar
@@ -2416,6 +2420,7 @@ export function AppShell() {
     if (!mobile && (!showChat || (!sessionStats && !contextUsage))) return null;
 
     const tokens = sessionStats?.tokens;
+    const hitRate = tokens && cacheRate(tokens);
     const cost = sessionStats?.cost ?? 0;
     const costText = formatCostShort(cost);
 
@@ -2438,6 +2443,7 @@ export function AppShell() {
       tooltipParts.push(`${translate("session.output")}: ${tokens.output.toLocaleString(locale)}`);
       tooltipParts.push(`${translate("session.cacheRead")}: ${tokens.cacheRead.toLocaleString(locale)}`);
       tooltipParts.push(`${translate("session.cacheWrite")}: ${tokens.cacheWrite.toLocaleString(locale)}`);
+      if (hitRate) tooltipParts.push(translate("session.cacheHitRate") + ": " + hitRate);
       if (cost > 0) tooltipParts.push(`${translate("session.cost")}: $${cost.toFixed(4)}`);
     }
     if (contextUsage?.contextWindow) {
@@ -2548,12 +2554,12 @@ export function AppShell() {
                 {formatCompactCount(tokens.output)}
               </span>
             )}
-            {tokens && tokens.cacheRead > 0 && (
+            {hitRate && (
               <span style={figure(3)}>
                 <svg width="12" height="12" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <path d="M8.5 5a3.5 3.5 0 1 1-1-2.45" /><polyline points="6.5 1.5 8.5 2.5 7.5 4.5" />
                 </svg>
-                {formatCompactCount(tokens.cacheRead)}
+                {hitRate}
               </span>
             )}
             {costText && (
@@ -2793,6 +2799,9 @@ export function AppShell() {
         sidebarOpen={sidebarOpen}
         onNavigate={() => { if (isMobile) closeSidebar(); }}
         settings={() => openSettingsSection("general")}
+        projectName={chatCwd ? projectLabel(selectedSession?.projectRoot ?? chatContext?.project.root ?? chatCwd) : undefined}
+        aliases={projectAliases}
+        homeDir={sidebarNewSessionContext?.homeDir}
         projects={sessionCatalog.map((s) => s.cwd)}
         linked={selectedSession?.name?.startsWith("[Kanban] ")}
         refresh={() => setRefreshKey((k) => k + 1)}
@@ -3018,13 +3027,11 @@ export function AppShell() {
                        [translate("session.total"), sessionStats.tokens.total.toLocaleString(locale)],
                     ];
                     const ctx = contextUsage ?? sessionStats.contextUsage;
+                    const rate = cacheRate(sessionStats.tokens);
                     const extraTokenRows = [
                        ...(sessionStats.cost > 0 ? [[translate("session.cost"), `$${sessionStats.cost.toFixed(4)}`]] : []),
                        ...(ctx?.contextWindow ? [[translate("session.context"), `${ctx.percent !== null ? `${ctx.percent.toFixed(1)}%` : "?"} / ${formatCompactCount(ctx.contextWindow)}`]] : []),
-                       // Cache hit rate = cache reads / (input + cache writes + cache reads) — the denominator covers all input-class tokens.
-                       ...(sessionStats.tokens.cacheRead + sessionStats.tokens.cacheWrite > 0 && sessionStats.tokens.cacheRead + sessionStats.tokens.cacheWrite + sessionStats.tokens.input > 0
-                         ? [[translate("session.cacheHitRate"), `${(sessionStats.tokens.cacheRead / (sessionStats.tokens.cacheRead + sessionStats.tokens.cacheWrite + sessionStats.tokens.input) * 100).toFixed(1)}%`]]
-                         : []),
+                       ...(rate ? [[translate("session.cacheHitRate"), rate]] : []),
                     ];
                     const section = (
                       title: string,
@@ -3148,7 +3155,7 @@ export function AppShell() {
                                 overflowWrap: "anywhere",
                                 wordBreak: "break-word",
                                 whiteSpace: "normal",
-                              }}>{row.value}</div>
+                              }} title={row.value}>{row.copyField === "projectDir" ? projectLabel(row.value) : row.value}</div>
                               <div>{row.copyField ? copyButton(row.copyField, row.value) : null}</div>
                             </div>
                           ))}

@@ -103,5 +103,5 @@ test("the desktop's usage figures give way whole, the context use last", () => {
   // One visible line, laid out from its end: what does not fit wraps below it.
   assert.match(stats, /: \{ flexFlow: "row-reverse wrap", alignContent: "flex-start", columnGap: 10 \}/);
   const ranks = [...stats.matchAll(/\{(?:tokens && tokens\.)?(\w+)(?: > 0)? && \(\s*<span style=\{(?:\{ \.\.\.)?figure\((\d)\)/g)];
-  assert.deepEqual(ranks.map(([, name, rank]) => `${rank} ${name}`), ["5 input", "4 output", "3 cacheRead", "2 costText", "1 desktopContextText"]);
+  assert.deepEqual(ranks.map(([, name, rank]) => `${rank} ${name}`), ["5 input", "4 output", "3 hitRate", "2 costText", "1 desktopContextText"]);
 });

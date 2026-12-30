@@ -1,3 +1,4 @@
+import './isolate.mjs'
 import test from 'node:test'
 import undici from 'undici'
 import assert from 'node:assert/strict'
@@ -385,7 +386,7 @@ for (const prompt of ['delegate', 'parallel', 'lookup', 'pstack', 'capacity-prob
       ],
       {
         cwd,
-        stdio: ['inherit', 'pipe', 'inherit'],
+        stdio: ['ignore', 'pipe', 'inherit'],
         timeout: 30000,
         encoding: 'utf8',
         env: {
@@ -1864,6 +1865,10 @@ test('Global Kanban targets projects, persists one public conversation and pages
   const env = ['PI_CODING_AGENT_DIR', 'LMTP_CODING_AGENT_DIR']
   const old = env.map((k) => process.env[k])
   for (const key of env) process.env[key] = agent
+  const { ProjectTrustStore } = await import('@earendil-works/pi-coding-agent')
+  const trust = new ProjectTrustStore(join(process.env.LMTP_HOME, 'agent'))
+  trust.set(a, true)
+  trust.set(b, true)
   const origin = new Boards(a)
   try {
     const first = origin.send('first', a),
@@ -1907,5 +1912,43 @@ test('Global Kanban targets projects, persists one public conversation and pages
       if (old[i] === undefined) delete process.env[k]
       else process.env[k] = old[i]
     })
+  }
+})
+
+test('Kanban archives only finished jobs and restores history without requeueing', async () => {
+  const { Board } = await import('../dist/src/kanban.js')
+  const folder = mkdtempSync(join(tmp, 'archive-'))
+  const board = new Board(folder)
+  try {
+    for (const status of ['Completed', 'Failed', 'Cancelled']) {
+      const { id, created } = board.send('archive test')
+      assert.throws(() => board.archive(id, true, 0))
+      const run = board.claim(id)
+      assert.throws(() => board.archive(id, true, run.revision))
+      board.record(run, { kind: 'assistant', tokens: 120, cached: 80, inputTokens: 100 }, 'usage')
+      board.finish(run, status, { kind: 'Delivery', body: 'done' })
+      const revision = board.get(id).revision
+      board.archive(id, true, revision)
+      const archived = board.get(id)
+      assert.ok(archived.archivedAt)
+      board.archive(id, true, archived.revision)
+      assert.deepEqual(board.get(id), archived)
+      assert.equal(board.mail().length, 0)
+      assert.equal(board.unread(), 0)
+      assert.equal(board.mail(id)[0].body, 'done')
+      assert.throws(() => board.reply(id, 'retry', board.get(id).revision))
+      assert.throws(() => board.archive(id, false, revision))
+      board.archive(id, false, board.get(id).revision)
+      const restored = board.get(id)
+      board.archive(id, false, restored.revision)
+      assert.deepEqual(board.get(id), restored)
+      assert.equal(board.get(id).created, created)
+      assert.equal(board.get(id).status, status)
+      assert.equal(board.unread(), 1)
+      assert.equal(board.metrics(id).inputTokens, 100)
+      board.archive(id, true, board.get(id).revision)
+    }
+  } finally {
+    board.db.close()
   }
 })

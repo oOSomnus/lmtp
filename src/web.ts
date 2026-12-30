@@ -12,10 +12,12 @@ type Input = {
   action: string
   cwd?: string
   model?: string
+  effort?: string
   branch?: string
   after?: number
   before?: number
   limit?: number
+  includeArchived?: boolean
   offset?: number
   role: string
   isolation: string

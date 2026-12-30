@@ -61,10 +61,9 @@ test("the bar shows the project's name and the worktree's branch as two menu but
   assert.match(render({ mobile: true }), /^<div class="new-session-context"><div class="project-picker is-inline"/);
 });
 
-test("the project's name is the menus': its display name, else its folder's, its parent only where names collide", () => {
+test("the project's name is the menus': its display name, else its folder's, its full path where names collide", () => {
   const twins = { ...context, projects: [{ key: "app-key", root: "/work/app" }, { key: "other", root: "/other/app" }] };
-  // The parent and "/" outside the name's own span: the parent is cut first.
-  assert.match(render({ context: twins }), /<span class="project-picker-name"><span class="project-picker-parent">work<\/span>\/<span class="project-picker-leaf">app<\/span><\/span>/);
+  assert.match(render({ context: twins }), /<span class="project-picker-name"><span class="project-picker-leaf">\/work\/app<\/span><\/span>/);
   // A project the user named: that name alone, the path still the tooltip.
   const named = { ...twins, project: { ...context.project, alias: "Thermal <b>Models</b>" } };
   const html = render({ context: named });

@@ -26,10 +26,12 @@ export type Job = {
   file?: string
   run?: number
   started?: number
+  archivedAt?: number
   created?: number
   sessionId?: string
   operatorId?: string
   model?: string
+  effort?: import('@earendil-works/pi-agent-core').ThinkingLevel
   revision: number
   writer?: boolean
   slots?: number
@@ -96,6 +98,18 @@ export class Board {
       .map((r) => JSON.parse(String(r.data)))
       .sort((a, b) => b.updated - a.updated)
   }
+  archive(id: string, archived: boolean, revision: number) {
+    this.tx(() => {
+      const j = this.get(id)
+      if (j.owner || j.revision !== revision || !['Completed', 'Failed', 'Cancelled'].includes(j.status))
+        throw Error('Request changed. Reopen the thread.')
+      if (Boolean(j.archivedAt) === archived) return
+      if (archived) j.archivedAt = Date.now()
+      else delete j.archivedAt
+      j.revision++
+      this.db.prepare('UPDATE jobs SET data=? WHERE id=?').run(JSON.stringify(j), id)
+    })
+  }
   get(id: string): Job {
     const r = this.db.prepare('SELECT data FROM jobs WHERE id=?').get(id)
     if (!r) throw Error('Unknown job')
@@ -105,14 +119,22 @@ export class Board {
     return this.db
       .prepare(
         'SELECT * FROM messages ' +
-          (id ? 'WHERE job=?' : "WHERE json_extract(data,'$.kind') != 'Reply'") +
+          (id
+            ? 'WHERE job=?'
+            : "WHERE json_extract(data,'$.kind') != 'Reply' AND job IN (SELECT id FROM jobs WHERE json_extract(data,'$.archivedAt') IS NULL)") +
           ' ORDER BY id DESC',
       )
       .all(...(id ? [id] : []))
       .map((r) => ({ ...JSON.parse(String(r.data)), id: r.id, job: r.job, unread: r.unread }))
   }
   unread() {
-    return Number(this.db.prepare('SELECT count(*) AS n FROM messages WHERE unread=1').get()!.n)
+    return Number(
+      this.db
+        .prepare(
+          "SELECT count(*) AS n FROM messages WHERE unread=1 AND job IN (SELECT id FROM jobs WHERE json_extract(data,'$.archivedAt') IS NULL)",
+        )
+        .get()!.n,
+    )
   }
   read(id: string) {
     this.db.prepare('UPDATE messages SET unread=0 WHERE job=?').run(id)
@@ -160,7 +182,8 @@ export class Board {
   metrics(id: string) {
     const r = this.db
       .prepare(
-        `SELECT sum(json_extract(meta,'$.tokens')) AS tokens,sum(json_extract(meta,'$.cost')) AS cost,CASE WHEN count(json_extract(meta,'$.cached'))=count(json_extract(meta,'$.tokens')) THEN sum(json_extract(meta,'$.cached')) END AS cached
+        `SELECT sum(json_extract(meta,'$.tokens')) AS tokens,sum(json_extract(meta,'$.cost')) AS cost,CASE WHEN count(json_extract(meta,'$.cached'))=count(json_extract(meta,'$.tokens')) THEN sum(json_extract(meta,'$.cached')) END AS cached,
+      CASE WHEN count(json_extract(meta,'$.inputTokens'))=count(*) THEN sum(json_extract(meta,'$.inputTokens')) END AS inputTokens
       FROM events WHERE job=? AND json_extract(meta,'$.kind')='assistant'`,
       )
       .get(id)!
@@ -168,6 +191,7 @@ export class Board {
       checks: this.checkSummary(id),
       tokens: Number(r.tokens),
       cost: Number(r.cost),
+      inputTokens: r.inputTokens == null ? undefined : Number(r.inputTokens),
       cached: r.cached == null ? undefined : Number(r.cached),
     }
   }
@@ -201,7 +225,7 @@ export class Board {
   }
   send(
     prompt: string,
-    options: Pick<Job, 'model' | 'sessionId'> = {},
+    options: Pick<Job, 'model' | 'sessionId' | 'effort'> = {},
     id: string = crypto.randomUUID(),
     cwd = this.cwd,
   ) {
@@ -223,7 +247,7 @@ export class Board {
   reply(id: string, body: string, revision: number, defer = false) {
     this.tx(() => {
       const j = this.get(id)
-      if (!body.trim() || j.revision !== revision || j.cancel)
+      if (j.archivedAt || !body.trim() || j.revision !== revision || j.cancel)
         throw Error('Request changed. Reopen the thread.')
       if (defer) {
         if (!j.owner || j.supplement)
@@ -242,6 +266,7 @@ export class Board {
   cancel(id: string) {
     this.tx(() => {
       const j = this.get(id)
+      if (j.archivedAt) throw Error('Restore archived job first')
       j.revision++
       if (j.owner) j.cancel = true
       else j.status = 'Cancelled'
@@ -335,6 +360,7 @@ export type Trace = {
   elapsed?: number
   failed?: boolean
   tokens?: number
+  inputTokens?: number
   cached?: number
   cost?: number
   context?: number

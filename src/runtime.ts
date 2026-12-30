@@ -44,10 +44,26 @@ export function noteFallback(message: string) {
   }
 }
 
+export function cacheSummary(row: { cached?: unknown; inputTokens?: unknown }) {
+  const total = Number(row.inputTokens)
+  const read = Number(row.cached)
+  return row.cached != null && total > 0 && read >= 0 && read <= total
+    ? 'cache ' + ((100 * read) / total).toFixed(1) + '%'
+    : ''
+}
+
 export function recentRuntime(sql: import('node:sqlite').DatabaseSync, id?: string) {
+  const inputs = sql
+    .prepare('PRAGMA table_info(runs)')
+    .all()
+    .some((c) => c.name === 'inputTokens')
+    ? ',inputTokens'
+    : ''
   const runs = sql
     .prepare(
-      'SELECT id,parent,entry,job,loop,agent,task,started,status,ended,tokens,cached,cost FROM runs ORDER BY rowid DESC LIMIT 12',
+      'SELECT id,parent,entry,job,loop,agent,task,started,status,ended,tokens,cached,cost' +
+        inputs +
+        ' FROM runs ORDER BY rowid DESC LIMIT 12',
     )
     .all()
   const evidence = id

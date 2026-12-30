@@ -47,8 +47,11 @@ export function Lmtp({
   settings,
   session,
   cwd,
+  projectName,
   ensure,
   projects,
+  aliases,
+  homeDir,
   linked,
   refresh,
 }: {
@@ -58,10 +61,13 @@ export function Lmtp({
   onNavigate: () => void
   settings: () => void
   projects: string[]
+  aliases?: ReadonlyMap<string, string>
+  homeDir?: string
   linked?: boolean
   refresh: () => void
   ensure: () => Promise<string | null | undefined> | undefined
   session?: string
+  projectName?: string
   cwd?: string | null
 }) {
   const { t } = useI18n()
@@ -269,7 +275,9 @@ export function Lmtp({
                 </svg>
               </button>
               <b>{labels[tabs.indexOf(tab)]}</b>
-              <span dir="ltr">{cwd}</span>
+              <span dir="ltr" title={cwd ?? undefined}>
+                {projectName ?? cwd}
+              </span>
               <button type="button" onClick={chat}>
                 {t('settings.chat')}
               </button>
@@ -306,6 +314,8 @@ export function Lmtp({
                   navHost={sidebarOpen ? navHost : null}
                   cwd={cwd || starter}
                   projects={projects}
+                  aliases={aliases}
+                  homeDir={homeDir}
                   linked={linked}
                   refresh={refresh}
                   key={tab + (session || draft)}
@@ -330,6 +340,8 @@ function Pane({
   t,
   cwd,
   projects,
+  aliases,
+  homeDir,
   linked,
   refresh,
 }: {
@@ -339,6 +351,8 @@ function Pane({
   t: T
   cwd: string
   projects: string[]
+  aliases?: ReadonlyMap<string, string>
+  homeDir?: string
   linked?: boolean
   refresh: () => void
 }) {
@@ -398,7 +412,8 @@ function Pane({
     model: t('lmtp.Defaultagentmodel'),
   }
   let view: ReactNode
-  if (tab === 'board') return <Kanban {...{ navHost, cwd, session, projects, linked, refresh, t }} />
+  if (tab === 'board')
+    return <Kanban {...{ navHost, cwd, session, projects, aliases, homeDir, linked, refresh, t }} />
   if (tab === 'memory') view = <Memory session={session} t={t} />
   else if (!data)
     view = error ? <button onClick={() => run({})}>{t('lmtp.Retry')}</button> : t('lmtp.Loading')

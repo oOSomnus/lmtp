@@ -1,4 +1,7 @@
 'use client'
+import { projectLabels } from '@/lib/project-label'
+import { createdAt, jobGroups } from '@/lib/job-groups'
+import { hitRate } from '@/lib/usage-display'
 import { createPortal } from 'react-dom'
 import { sessionDeepLink } from '@/lib/session-links'
 import { useState, useCallback, useEffect, useRef } from 'react'
@@ -32,10 +35,19 @@ type EventRow = {
 type BoardData = Data & {
   id?: string
   thread?: Mail[]
-  metrics?: { tokens: number; cost: number; cached?: number; checks?: { passed: number; failed: number } }
+  homeDir?: string
+  system?: { cpu?: number; total: number; available: number; swap?: number }
+  metrics?: {
+    inputTokens?: number
+    tokens: number
+    cost: number
+    cached?: number
+    checks?: { passed: number; failed: number }
+  }
   trace: EventRow[]
   current?: string
   models: string[]
+  efforts?: Record<string, string[]>
   projects: string[]
 }
 type Target = { path: string; branch: string }
@@ -46,6 +58,8 @@ export function Kanban({
   session,
   cwd,
   projects,
+  aliases,
+  homeDir,
   linked,
   refresh,
   t,
@@ -54,6 +68,9 @@ export function Kanban({
   session: string
   cwd: string
   projects: string[]
+  aliases?: ReadonlyMap<string, string>
+  homeDir?: string
+  system?: { cpu?: number; total: number; available: number; swap?: number }
   linked?: boolean
   refresh: () => void
   t: T
@@ -61,6 +78,11 @@ export function Kanban({
   const [data, set] = useState<BoardData>(),
     [error, fail] = useState(''),
     [busy, working] = useState(false)
+  const [model, setModel] = useState('')
+  const [effort, setEffort] = useState('')
+  const selected = model && data?.models.includes(model) ? model : data?.current || data?.models[0] || ''
+  const levels = data?.efforts?.[selected] ?? []
+  const supportsEffort = levels.some((level) => level !== 'off')
   const [unread, unreadOnly] = useState(false)
   const [status, chooseStatus] = useState('')
   const [mode, change] = useState('board'),
@@ -105,7 +127,7 @@ export function Kanban({
         working(true)
       }
       try {
-        const result: BoardData = await call({ id, ...input })
+        const result: BoardData = await call({ id, includeArchived: true, ...input })
         if (n !== seq.current) return false
         set(result)
         if (!poll) fail('')
@@ -189,20 +211,33 @@ export function Kanban({
     t('lmtp.Completed'),
     t('lmtp.Stopped'),
   ]
+  const archived = mode === 'archive'
+  const archiveCount = data?.jobs.filter((j) => j.archivedAt).length ?? 0
   const jobs = (data?.jobs || []).filter(
     (j) =>
+      Boolean(j.archivedAt) === archived &&
       (!status || j.status === status) &&
       (!unread || data?.mail.some((m) => m.job === j.id && m.unread)) &&
       (!filter || j.cwd === filter) &&
       (!branch || j.branch === branch) &&
-      [j.cwd, j.status, j.branch, j.prompt].join(' ').toLowerCase().includes(query.toLowerCase()),
+      [j.cwd, aliases?.get(j.cwd), j.status, j.branch, j.prompt]
+        .join(' ')
+        .toLowerCase()
+        .includes(query.toLowerCase()),
   )
   const paths = [
     ...new Set(
       [cwd, ...projects, ...(data?.projects || []), ...targets.map((v) => v.path), target].filter(Boolean),
     ),
   ]
+  const label = projectLabels(
+    [...paths, ...(data?.jobs.map((j) => j.cwd) ?? [])],
+    data?.homeDir ?? homeDir,
+    aliases,
+  )
   const current = resolvedFor === target ? targets[0] : undefined
+  const system = data?.system
+  const gib = (bytes: number) => (bytes / 2 ** 30).toFixed(1)
   const job = data?.jobs.find((j) => j.id === id)
   const filters = data && (
     <div className="lm-row lm-filters">
@@ -212,13 +247,17 @@ export function Kanban({
           <option key={v}>{v}</option>
         ))}
       </select>
-      <button aria-pressed={unread} onClick={() => unreadOnly(!unread)}>
-        {t('lmtp.Inbox')}
-      </button>
+      {!archived && (
+        <button aria-pressed={unread} onClick={() => unreadOnly(!unread)}>
+          {t('lmtp.Inbox')}
+        </button>
+      )}
       <select aria-label={t('lmtp.AllProjects')} value={filter} onChange={(e) => select(e.target.value)}>
         <option value="">{t('lmtp.AllProjects')}</option>
         {paths.map((p) => (
-          <option key={p}>{p}</option>
+          <option key={p} value={p} title={p}>
+            {label(p)}
+          </option>
         ))}
       </select>
       <select aria-label={t('lmtp.BranchFilter')} value={branch} onChange={(e) => byBranch(e.target.value)}>
@@ -238,26 +277,81 @@ export function Kanban({
       />
     </div>
   )
+  function grouped(rows: Job[], column: string) {
+    const names = [t('lmtp.Today'), t('lmtp.Yesterday'), t('lmtp.Earlier')]
+    return jobGroups(rows).map((items, index) => {
+      if (!items.length) return null
+      const key = 'lmtp.kanban.' + column + '.' + index
+      return (
+        <JobGroup
+          key={key}
+          storageKey={key}
+          expanded={index === 0}
+          title={names[index]}
+          rows={items}
+          card={card}
+        />
+      )
+    })
+  }
+  function canArchive(j: Job) {
+    return !j.running && ['Completed', 'Failed', 'Cancelled'].includes(j.status)
+  }
+  function archiveLabel(j: Job) {
+    return j.archivedAt ? t('lmtp.Restore') : t('lmtp.Archive')
+  }
+  async function toggleArchive(j: Job) {
+    if (await run({ action: j.archivedAt ? 'restore' : 'archive', id: j.id, revision: j.revision })) {
+      if (id === j.id) navigate('')
+      else if (id) await run({ id })
+    }
+  }
   function card(j: Job) {
     return (
-      <button
-        className="lm-card"
-        aria-current={id === j.id ? true : undefined}
-        key={j.id}
-        onClick={() => {
-          navigate(j.id)
-        }}
-      >
-        <small title={j.cwd}>
-          {j.cwd.split('/').pop()} / {shortBranch(j.branch)}
-        </small>
-        <strong>{j.prompt}</strong>
-        <small>
-          {data?.mail.some((m) => m.job === j.id && m.unread) ? t('lmtp.Inbox') + ' / ' : ''}
-          {j.status} /{' '}
-          {j.running ? duration(Date.now() - (j.started || j.updated)) : new Date(j.updated).toLocaleString()}
-        </small>
-      </button>
+      <div className="lm-card-wrap" key={j.id}>
+        <button
+          className="lm-card"
+          aria-current={id === j.id ? true : undefined}
+          onClick={() => {
+            navigate(j.id)
+          }}
+        >
+          <small title={j.cwd}>
+            {label(j.cwd)} / {shortBranch(j.branch)}
+          </small>
+          <strong>{j.prompt}</strong>
+          <small>
+            {data?.mail.some((m) => m.job === j.id && m.unread) ? t('lmtp.Inbox') + ' / ' : ''}
+            {j.status} / {new Date(createdAt(j)).toLocaleString()}{' '}
+            {j.running && duration(Date.now() - (j.started || j.updated))}
+          </small>
+        </button>
+        {canArchive(j) && (
+          <button
+            type="button"
+            className="lm-card-action"
+            aria-label={archiveLabel(j)}
+            title={archiveLabel(j)}
+            onClick={() => toggleArchive(j)}
+          >
+            <svg
+              aria-hidden="true"
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.7"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <rect x="3" y="3" width="18" height="4" rx="1" />
+              <path d="M5 7v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7" />
+              <path d={j.archivedAt ? 'M12 17v-7m-3 3 3-3 3 3' : 'M12 10v7m-3-3 3 3 3-3'} />
+            </svg>
+          </button>
+        )}
+      </div>
     )
   }
   return (
@@ -267,14 +361,34 @@ export function Kanban({
           {error} <button onClick={() => run()}>{t('lmtp.Retry')}</button>
         </p>
       )}
+      {system && (
+        <small className="lm-row">
+          {t('lmtp.System')}
+          <span>CPU {system.cpu == null ? '…' : system.cpu + '%'}</span>
+          <span>
+            RAM {gib(system.total - system.available)} / {gib(system.total)} GiB
+          </span>
+          <meter
+            aria-label="RAM"
+            min={0}
+            max={system.total}
+            low={system.total * 0.7}
+            high={system.total * 0.85}
+            optimum={0}
+            value={system.total - system.available}
+          />
+          {system.swap != null && <span>Swap {gib(system.swap)} GiB</span>}
+        </small>
+      )}
       <fieldset disabled={busy}>
         <div className="lm-row">
-          {['board', 'list', 'inbox'].map((v, i) => (
+          {['board', 'list', 'inbox', 'archive'].map((v, i) => (
             <button
               key={v}
               aria-pressed={!id && mode === v}
               onClick={() => {
                 navigate('')
+                if (v === 'archive') unreadOnly(false)
                 change(v)
               }}
             >
@@ -283,10 +397,12 @@ export function Kanban({
                   t('lmtp.Board'),
                   t('lmtp.List'),
                   t('lmtp.Inbox') + ' ' + (data?.mail.filter((m) => m.unread).length || 0),
+                  t('lmtp.Archived') + ' ' + archiveCount,
                 ][i]
               }
             </button>
           ))}
+          {job && canArchive(job) && <button onClick={() => toggleArchive(job)}>{archiveLabel(job)}</button>}
           {job?.sessionId && (
             <a
               className="workspace-chat-link"
@@ -300,8 +416,8 @@ export function Kanban({
             </a>
           )}
           <small>
-            {data?.jobs.filter((j) => j.running).length || 0} {t('lmtp.Running')} / {data?.jobs.length || 0}{' '}
-            {t('lmtp.Tasks')}
+            {data?.jobs.filter((j) => j.running).length || 0} {t('lmtp.Running')} /{' '}
+            {(data?.jobs.length || 0) - archiveCount} {t('lmtp.Tasks')}
           </small>
         </div>
         {!data ? (
@@ -309,71 +425,110 @@ export function Kanban({
         ) : id ? (
           job && data.id === id ? (
             <div className="workspace-detail">
-              <div className="workspace-job-list">{jobs.map(card)}</div>
-              <RunView key={id} {...{ job, data, session, run, call, t }} />
+              <div className="workspace-job-list">{grouped(jobs, 'detail')}</div>
+              <RunView projectLabel={label(job.cwd)} key={id} {...{ job, data, session, run, call, t }} />
             </div>
           ) : (
             t('lmtp.Loading')
           )
         ) : (
           <>
-            <Compose
-              label={t('lmtp.Send')}
-              disabled={!current}
-              draftKey={'create:' + session}
-              placeholder={t('lmtp.Describeanewrequest')}
-              send={(text, fields) =>
-                current
-                  ? run({ action: 'send', text, cwd: current.path, branch: current.branch, ...fields })
-                  : Promise.resolve(false)
-              }
-            >
-              <select aria-label={t('lmtp.Project')} value={target} onChange={(e) => pick(e.target.value)}>
-                {paths.map((p) => (
-                  <option key={p}>{p}</option>
-                ))}
-              </select>
-              <button type="button" onClick={() => (folder ? browse(undefined) : directory(target))}>
-                {t('lmtp.Browse')}
-              </button>
-              <small>{current ? shortBranch(current.branch) : targetError ? '—' : t('lmtp.Loading')}</small>
-              <select name="model" aria-label={t('lmtp.Defaultagentmodel')} defaultValue={data.current}>
-                {[...new Set([data.current, ...data.models])].filter(Boolean).map((m) => (
-                  <option key={m}>{m}</option>
-                ))}
-              </select>
-            </Compose>
-            {targetError ? (
-              <div role="alert">
-                {targetError} <button onClick={() => reloadTargets((n) => n + 1)}>{t('lmtp.Retry')}</button>
-              </div>
-            ) : (
-              current && (
-                <small className="lm-target" dir="ltr">
-                  {current.path} / {shortBranch(current.branch)}
-                </small>
-              )
-            )}
-            {folder && (
-              <article>
-                <b>{folder.path}</b>
-                <div className="lm-row">
-                  <button
-                    onClick={() => {
-                      pick(folder.path)
-                      browse(undefined)
+            {!archived && (
+              <>
+                <Compose
+                  label={t('lmtp.Send')}
+                  disabled={!current}
+                  draftKey={'create:' + session}
+                  placeholder={t('lmtp.Describeanewrequest')}
+                  send={(text, fields) =>
+                    current
+                      ? run({ action: 'send', text, cwd: current.path, branch: current.branch, ...fields })
+                      : Promise.resolve(false)
+                  }
+                >
+                  <select
+                    aria-label={t('lmtp.Project')}
+                    value={target}
+                    onChange={(e) => pick(e.target.value)}
+                  >
+                    {paths.map((p) => (
+                      <option key={p} value={p} title={p}>
+                        {label(p)}
+                      </option>
+                    ))}
+                  </select>
+                  <button type="button" onClick={() => (folder ? browse(undefined) : directory(target))}>
+                    {t('lmtp.Browse')}
+                  </button>
+                  <small>
+                    {current ? shortBranch(current.branch) : targetError ? '—' : t('lmtp.Loading')}
+                  </small>
+                  <select
+                    name="model"
+                    aria-label={t('lmtp.Defaultagentmodel')}
+                    value={selected}
+                    onChange={(e) => {
+                      setModel(e.target.value)
+                      setEffort('')
                     }}
                   >
-                    {t('lmtp.Project')} ✓
-                  </button>
-                  {folder.parentPath && <button onClick={() => directory(folder.parentPath!)}>↑ ..</button>}
-                  {folder.directories.map((f) => (
-                    <button key={f.path} onClick={() => directory(f.path)}>
-                      {f.name}
-                    </button>
-                  ))}
-                </div>
-              </article>
+                    {[...new Set([data.current, ...data.models])].filter(Boolean).map((m) => (
+                      <option key={m}>{m}</option>
+                    ))}
+                  </select>
+                  <select
+                    name="effort"
+                    aria-label={t('lmtp.Effort')}
+                    disabled={!supportsEffort}
+                    value={levels.includes(effort) ? effort : ''}
+                    onChange={(e) => setEffort(e.target.value)}
+                  >
+                    <option value="">
+                      {t('lmtp.Effort')} · {supportsEffort ? t('lmtp.ModelDefault') : 'off'}
+                    </option>
+                    {levels.map((level) => (
+                      <option key={level} value={level}>
+                        {level}
+                      </option>
+                    ))}
+                  </select>
+                </Compose>
+                {targetError ? (
+                  <div role="alert">
+                    {targetError}{' '}
+                    <button onClick={() => reloadTargets((n) => n + 1)}>{t('lmtp.Retry')}</button>
+                  </div>
+                ) : (
+                  current && (
+                    <small className="lm-target" dir="ltr">
+                      <span title={current.path}>{label(current.path)}</span> / {shortBranch(current.branch)}
+                    </small>
+                  )
+                )}
+                {folder && (
+                  <article>
+                    <b>{folder.path}</b>
+                    <div className="lm-row">
+                      <button
+                        onClick={() => {
+                          pick(folder.path)
+                          browse(undefined)
+                        }}
+                      >
+                        {t('lmtp.Project')} ✓
+                      </button>
+                      {folder.parentPath && (
+                        <button onClick={() => directory(folder.parentPath!)}>↑ ..</button>
+                      )}
+                      {folder.directories.map((f) => (
+                        <button key={f.path} onClick={() => directory(f.path)}>
+                          {f.name}
+                        </button>
+                      ))}
+                    </div>
+                  </article>
+                )}
+              </>
             )}
             {navHost ? (
               createPortal(
@@ -402,13 +557,17 @@ export function Kanban({
                       <b>
                         {labels[i]} / {rows.length}
                       </b>
-                      {rows.map(card)}
+                      {grouped(rows, 'board-' + i)}
                     </section>
                   )
                 })}
               </div>
-            ) : mode === 'list' ? (
-              jobs.map(card)
+            ) : mode === 'list' || archived ? (
+              jobs.length ? (
+                grouped(jobs, mode)
+              ) : (
+                <small>{t('lmtp.EmptyFeed')}</small>
+              )
             ) : (
               data.mail
                 .filter((m) => jobs.some((j) => j.id === m.job))
@@ -432,7 +591,47 @@ export function Kanban({
     </>
   )
 }
+function JobGroup({
+  storageKey,
+  expanded,
+  title,
+  rows,
+  card,
+}: {
+  storageKey: string
+  expanded: boolean
+  title: string
+  rows: Job[]
+  card: (job: Job) => React.ReactNode
+}) {
+  const [open, toggle] = useState(() => {
+    try {
+      return (localStorage.getItem(storageKey) ?? String(expanded)) === 'true'
+    } catch {
+      return expanded
+    }
+  })
+  return (
+    <div className="lm-day">
+      <button
+        aria-expanded={open}
+        onClick={() => {
+          toggle(!open)
+          try {
+            localStorage.setItem(storageKey, String(!open))
+          } catch {
+            /* Storage disabled */
+          }
+        }}
+      >
+        {open ? '▾' : '▸'} {title} · {rows.length}
+      </button>
+      {open && rows.map(card)}
+    </div>
+  )
+}
 function RunView({
+  projectLabel,
   job: j,
   data,
   session,
@@ -440,6 +639,7 @@ function RunView({
   call,
   t,
 }: {
+  projectLabel: string
   job: Job
   data: BoardData
   session: string
@@ -533,7 +733,8 @@ function RunView({
           {t('lmtp.Activity')}
         </button>
         <small>
-          {j.cwd} / {shortBranch(j.branch)} / {j.model} / {t('lmtp.Round')} {j.run || 0}
+          <span title={j.cwd}>{projectLabel}</span> / {shortBranch(j.branch)} / {j.model}
+          {j.effort && ' · ' + j.effort} / {t('lmtp.Round')} {j.run || 0}
         </small>
       </div>
       <h2>{j.prompt}</h2>
@@ -680,7 +881,7 @@ function RunView({
               onAnswer={(answers) => reply(JSON.stringify(answers))}
             />
           ) : (
-            <Compose draftKey={j.id} label={t('lmtp.Reply')} send={reply} />
+            !j.archivedAt && <Compose draftKey={j.id} label={t('lmtp.Reply')} send={reply} />
           )}
         </div>
         <aside>
@@ -690,6 +891,7 @@ function RunView({
             {j.started ? duration((j.running ? Date.now() : j.updated) - j.started) : ''} / Σ{' '}
             {usage.toLocaleString()} tokens{' '}
             {data.metrics?.cached != null ? ' / cache ' + data.metrics.cached.toLocaleString() : ''}{' '}
+            {hitRate(data.metrics?.cached, data.metrics?.inputTokens)}
             {cost > 0 ? ' / $' + cost.toFixed(4) : ''}
           </small>
           <RuntimePanel runtime={data.runtime} />
@@ -760,7 +962,7 @@ function RunView({
               {a.status === 'completed' ? '✓' : a.status === 'running' ? '◉' : '○'} {a.title}
             </div>
           ))}
-          {['Failed', 'Cancelled'].includes(j.status) ? (
+          {j.archivedAt ? null : ['Failed', 'Cancelled'].includes(j.status) ? (
             <button onClick={() => run({ action: 'retry', id: j.id, revision: j.revision })}>
               {t('lmtp.Retry')}
             </button>

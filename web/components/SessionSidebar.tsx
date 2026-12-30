@@ -1,4 +1,5 @@
 "use client";
+import { projectLabels } from "@/lib/project-label";
 
 import type { MessageKey } from "@/lib/i18n/types";
 import { useEffect, useImperativeHandle, useLayoutEffect, useState, useCallback, useMemo, useRef, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type Ref, type RefObject, type UIEvent as ReactUIEvent } from "react";
@@ -1391,6 +1392,11 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     () => ({ today, collapsed: new Set(recentCollapsed) }),
     [today, recentCollapsed],
   );
+  const projectLabel = useMemo(() => projectLabels([
+    ...allSessions.map(s => s.projectRoot ?? s.cwd),
+    ...Object.values(uiState.projects).map(p => p.root),
+    ...(currentProject ? [currentProject.root] : []),
+  ], homeDir), [allSessions, uiState.projects, currentProject, homeDir]);
   const model = useMemo(() => buildSessionTree({
     sessions: allSessions,
     uiState,
@@ -1399,12 +1405,13 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     unreadIds: unreadSessionIds,
     selectedSessionId,
     currentProject,
+    projectLabel,
     groupExpansion: shownGroupExpansion,
     moreShown,
     pinnedCollapsed,
     listMode,
     recent: recentList,
-  }), [allSessions, uiState, runningSessionIds, awaitingInputSessionIds, unreadSessionIds, selectedSessionId, currentProject, shownGroupExpansion, moreShown, pinnedCollapsed, listMode, recentList]);
+  }), [allSessions, uiState, runningSessionIds, awaitingInputSessionIds, unreadSessionIds, selectedSessionId, currentProject, projectLabel, shownGroupExpansion, moreShown, pinnedCollapsed, listMode, recentList]);
   // Built while the archive view is rendered, its way out included: it
   // leaves as it was, not empty.
   const archiveMounted = archiveMotion.archiveMounted;
@@ -1417,8 +1424,9 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     unreadIds: unreadSessionIds,
     selectedSessionId,
     currentProject,
+    projectLabel,
     collapsed: archiveCollapsedSet,
-  }) : []), [archiveMounted, allSessions, uiState, runningSessionIds, awaitingInputSessionIds, unreadSessionIds, selectedSessionId, currentProject, archiveCollapsedSet]);
+  }) : []), [archiveMounted, allSessions, uiState, runningSessionIds, awaitingInputSessionIds, unreadSessionIds, selectedSessionId, currentProject, projectLabel, archiveCollapsedSet]);
   // The archive's projects, top to bottom, folded or not.
   const archiveGroups = useMemo(
     () => archiveRows.flatMap((row) => (row.kind === "archive-group" ? [row] : [])),
@@ -1473,12 +1481,13 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     const listed = showWorktreeSwitcher && worktreeState !== null;
     return {
       cwd: selectedCwd,
+      homeDir,
       project: withProjectAlias(selectedProject, projectNames),
       worktrees: listed ? worktreeState.worktrees.map(({ path, branch, isMain }) => ({ path, branch, isMain })) : null,
       currentWorktreePath: listed ? currentWorktreePath : null,
       projects: projectChoiceList,
     };
-  }, [selectedCwd, selectedProject, showWorktreeSwitcher, worktreeState, currentWorktreePath, projectChoiceList, projectNames]);
+  }, [selectedCwd, selectedProject, showWorktreeSwitcher, worktreeState, currentWorktreePath, projectChoiceList, projectNames, homeDir]);
   const newSessionContextRef = useRef(newSessionContext);
   newSessionContextRef.current = newSessionContext;
   const newSessionContextSignature = newSessionContextKey(newSessionContext);
@@ -2877,6 +2886,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
           onSelectSideChat={onSelectSideChat}
           sessions={allSessions}
           archivedSessionIds={archiveIndex.ids}
+          projectLabel={projectLabel}
           projectNames={projectNames}
         >
           {/* The tree and the archive view share one cell: the archive

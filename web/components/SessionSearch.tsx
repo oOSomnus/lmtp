@@ -15,7 +15,7 @@ export function sessionSearchCount(t: Translate, count: number): string {
   return t(count === 1 ? "sidebar.sessionSearchCountOne" : "sidebar.sessionSearchCount", { count });
 }
 
-export function SessionSearch({ open, query, children, selectedSessionId, onSelectSession, onSelectSideChat, sessions, archivedSessionIds, projectNames }: {
+export function SessionSearch({ open, query, children, selectedSessionId, onSelectSession, onSelectSideChat, sessions, archivedSessionIds, projectNames, projectLabel = projectNameOf }: {
   open: boolean;
   query: string;
   children: ReactNode;
@@ -28,6 +28,7 @@ export function SessionSearch({ open, query, children, selectedSessionId, onSele
   /** Ids of every session in an archived family: their results are tagged, not hidden. */
   archivedSessionIds?: ReadonlySet<string>;
   /** The sidebar's project display names, by project key: a hit names its project like the tree's groups do. */
+  projectLabel?: (path: string) => string;
   projectNames?: Readonly<Record<string, string>>;
 }) {
   const { t, locale } = useI18n();
@@ -39,7 +40,7 @@ export function SessionSearch({ open, query, children, selectedSessionId, onSele
   const projectLabelOf = (session: SessionInfo) => {
     const key = workspaceKeyOf(session);
     const root = session.projectRoot ?? session.cwd;
-    return projectNames && Object.hasOwn(projectNames, key) ? projectNames[key] : projectNameOf(root);
+    return projectNames && Object.hasOwn(projectNames, key) ? projectNames[key] : projectLabel(root);
   };
 
   // Re-runs only when the query changes. It deliberately does not depend on the

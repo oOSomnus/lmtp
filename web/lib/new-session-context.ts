@@ -43,6 +43,7 @@ export interface NewSessionOptions {
 
 /** What the sidebar reports for its cwd, for the bar above a fresh composer. */
 export interface NewSessionContext {
+  homeDir?: string;
   cwd: string;
   project: ProjectChoice;
   /**
@@ -137,6 +138,7 @@ export function contextForCwd(
   const alias = project.alias ?? projects.find((choice) => choice.key === project.key)?.alias;
   return {
     cwd,
+    ...(context?.homeDir ? {homeDir: context.homeDir} : {}),
     project: alias === undefined ? project : { ...project, alias },
     worktrees: null,
     currentWorktreePath: null,
@@ -259,6 +261,7 @@ export function newSessionContextKey(context: NewSessionContext | null): string 
   if (!context) return "";
   return JSON.stringify([
     context.cwd,
+    context.homeDir,
     context.project.key,
     context.project.root,
     context.project.alias ?? null,

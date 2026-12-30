@@ -1,3 +1,4 @@
+import './isolate.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync, readFileSync } from 'node:fs'
@@ -54,12 +55,16 @@ test('lightweight turns, parent linkage, usage, recall and private-safe evidence
   child.emit('tool_execution_end', { toolName: 'bash', toolCallId: 'a', isError: true })
   child.emit('agent_end', { messages: [] })
   f.emit('message_end', {
-    message: { role: 'assistant', usage: { totalTokens: 90, cacheRead: 70, cost: { total: 0.1 } } },
+    message: {
+      role: 'assistant',
+      usage: { totalTokens: 90, input: 8, cacheWrite: 2, cacheRead: 70, cost: { total: 0.1 } },
+    },
   })
   f.emit('agent_end', { messages: [] })
   const s = f.snapshot()
   assert.equal(s.runs[0].parent, s.runs[1].id)
   assert.equal(s.runs[1].cached, 70)
+  assert.equal(s.runs[1].inputTokens, 80)
   assert.equal(s.evidence[0].name, 'check')
   assert.equal(s.evidence[0].status, 'failed')
   assert.match(s.evidence[1].name, /recall.*2/)
@@ -152,4 +157,24 @@ test('read evidence detects edits and Bili diagnostics stay in the matching sess
   assert.equal(f.snapshot().evidence.filter((x) => x.status === 'fallback').length, 1)
   f.emit('agent_end', { messages: [] })
   f.tasks.db.close()
+})
+
+test('existing runtime rows retain their totals without inventing a cache hit rate', async () => {
+  const { recentRuntime, cacheSummary } = await import('../dist/src/runtime.js')
+  const legacy = new Tasks(cwd, 'old-runs')
+  legacy.db.exec(`ALTER TABLE runs DROP COLUMN inputTokens;
+    INSERT INTO runs(id, status, tokens, cached) VALUES('old', 'ended', 130, 80)`)
+  assert.equal(cacheSummary(recentRuntime(legacy.db).runs[0]), '')
+  legacy.db.close()
+  const migrated = new Tasks(cwd, 'old-runs')
+  try {
+    const row = recentRuntime(migrated.db).runs[0]
+    assert.equal(row.tokens, 130)
+    assert.equal(row.cached, 80)
+    assert.equal(row.inputTokens, null)
+    assert.equal(cacheSummary(row), '')
+    assert.equal(cacheSummary({ cached: 80, inputTokens: 100 }), 'cache 80.0%')
+  } finally {
+    migrated.db.close()
+  }
 })

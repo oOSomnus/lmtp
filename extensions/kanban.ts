@@ -1,4 +1,8 @@
+import { getSupportedThinkingLevels } from '@earendil-works/pi-ai'
+import { systemUsage } from '../src/system-usage.js'
 import { Boards, targets, project } from '../src/boards.js'
+import { cacheSummary } from '../src/runtime.js'
+import { homedir } from 'node:os'
 import { existsSync } from 'node:fs'
 import { expose } from '../src/web.js'
 import type { ExtensionAPI, ExtensionContext, ExtensionFactory } from '@earendil-works/pi-coding-agent'
@@ -113,7 +117,24 @@ export function kanban(
   expose(
     pi,
     'board',
-    (ctx, { action, id, text, revision, cwd, model, branch, after, before, limit, offset }) => {
+    (
+      ctx,
+      {
+        action,
+        id,
+        text,
+        revision,
+        cwd,
+        model,
+        effort,
+        branch,
+        after,
+        before,
+        limit,
+        offset,
+        includeArchived,
+      },
+    ) => {
       const b = open(ctx)
       const current = ctx.model ? ctx.model.provider + '/' + ctx.model.id : undefined
       if (action === 'projects')
@@ -122,11 +143,19 @@ export function kanban(
           targets: targets(cwd || ctx.cwd).map((path) => ({ path, branch: branchAt(path) })),
         }
       if (action === 'events') return b.board(id).trace(id, after, before, limit)
+      const available = [...ctx.modelRegistry.getAvailable()]
+      // A session model may be resolved outside the registry's available list.
+      if (ctx.model && !available.some((m) => m.provider + '/' + m.id === current))
+        available.unshift(ctx.model)
       if (action === 'send') {
-        if (model && !ctx.modelRegistry.getAvailable().some((m) => m.provider + '/' + m.id === model))
-          throw Error('Unknown model')
-        id = b.send(text, cwd || ctx.cwd, model || current, branch).id
+        const selected = model ? available.find((m) => m.provider + '/' + m.id === model) : ctx.model
+        if (model && !selected) throw Error('Unknown model')
+        const level = selected && getSupportedThinkingLevels(selected).find((v) => v === effort)
+        if (effort && !level) throw Error('Unsupported thinking level')
+        id = b.send(text, cwd || ctx.cwd, model || current, branch, level).id
       }
+      if (action === 'archive' || action === 'restore')
+        b.board(id).archive(id, action === 'archive', revision)
       if (action === 'cancel') b.cancel(id)
       if (action === 'reply' || action === 'retry' || action === 'supplement')
         b.reply(
@@ -137,7 +166,7 @@ export function kanban(
         )
       if (action === 'read') b.read(id)
       const detail = id ? b.detail(id) : {},
-        jobs = b.jobs()
+        jobs = b.jobs(includeArchived === true)
       const selected = id ? b.get(id) : undefined
       let waiting =
         selected && runnable(selected)
@@ -156,10 +185,15 @@ export function kanban(
       }
       return {
         ...detail,
+        homeDir: homedir(),
+        system: systemUsage(),
         id,
         projects: b.projects(),
         current,
-        models: ctx.modelRegistry.getAvailable().map((m) => m.provider + '/' + m.id),
+        efforts: Object.fromEntries(
+          available.map((m) => [m.provider + '/' + m.id, getSupportedThinkingLevels(m)]),
+        ),
+        models: available.map((m) => m.provider + '/' + m.id),
         total: jobs.length,
         jobs: jobs
           .slice(offset || 0, limit ? (offset || 0) + limit : undefined)
@@ -546,7 +580,7 @@ export function kanban(
                       r.agent || r.entry,
                       r.status,
                       r.tokens + ' tokens',
-                      r.cached + ' cached',
+                      r.cached + ' cached' + (cacheSummary(r) ? ' (' + cacheSummary(r) + ')' : ''),
                       '$' + Number(r.cost).toFixed(4),
                     ].join(' · '),
                   )
@@ -565,6 +599,7 @@ export function kanban(
                         [
                           j.model,
                           metrics.tokens + ' tokens',
+                          cacheSummary(metrics),
                           j.started
                             ? Math.floor(((j.owner ? Date.now() : j.updated) - j.started) / 1000) + 's'
                             : '',

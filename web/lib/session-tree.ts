@@ -93,6 +93,7 @@ export type SidebarRow =
   | { kind: "archive-group"; key: string; project: SidebarProject; count: number; expanded: boolean };
 
 export interface SessionTreeInput {
+  projectLabel?: (root: string) => string;
   /** The full catalog (allSessions), subagents included. */
   sessions: readonly SessionInfo[];
   uiState: SessionUiState;
@@ -318,6 +319,7 @@ function familyProjectRoot(family: SessionFamily): string {
 function createProjectResolver(
   uiState: SessionUiState,
   currentProject: { key: string; root: string } | null,
+  projectLabel = projectNameOf,
 ) {
   const roots = new Map<string, string>();
   const projects = new Map<string, SidebarProject>();
@@ -340,7 +342,7 @@ function createProjectResolver(
       const project: SidebarProject = {
         key,
         root,
-        name: customName ?? projectNameOf(root),
+        name: customName ?? projectLabel(root),
         customName,
         pinned: pinnedEntry !== undefined,
         current,
@@ -489,7 +491,7 @@ function moreRowState(total: number, visible: number, revealed: number): { hidde
 export function buildSessionTree(input: SessionTreeInput): SessionTreeModel {
   const { uiState, runningIds, currentProject } = input;
   const families = listSessionFamilies(input.sessions);
-  const resolver = createProjectResolver(uiState, currentProject);
+  const resolver = createProjectResolver(uiState, currentProject, input.projectLabel);
 
   let archivedCount = 0;
   const pinnedFamilies: SessionFamily[] = [];
@@ -708,12 +710,12 @@ export function nextProjectKeysToRecord(toRecord: readonly string[], sent: Reado
  * own choice, lib/sidebar-prefs.ts); folded, only its header shows.
  */
 export function buildArchiveRows(
-  input: Pick<SessionTreeInput, "sessions" | "uiState" | "runningIds" | "awaitingIds" | "unreadIds" | "selectedSessionId" | "currentProject">
+  input: Pick<SessionTreeInput, "sessions" | "uiState" | "runningIds" | "awaitingIds" | "unreadIds" | "selectedSessionId" | "currentProject" | "projectLabel">
     & { collapsed?: ReadonlySet<string> },
 ): SidebarRow[] {
   const { uiState, runningIds } = input;
   const flags: FamilyFlagsInput = input;
-  const resolver = createProjectResolver(uiState, input.currentProject);
+  const resolver = createProjectResolver(uiState, input.currentProject, input.projectLabel);
   const groups = new Map<string, { newest: number; families: { family: SessionFamily; archivedAt: number }[] }>();
 
   for (const family of listSessionFamilies(input.sessions)) {

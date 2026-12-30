@@ -1,10 +1,10 @@
 "use client";
+import { projectLabels } from "@/lib/project-label";
 
 import { useEffect, useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
 import { useI18n } from "@/hooks/useI18n";
 import {
   currentWorktreeOf,
-  describeProjectChoices,
   projectChoices,
   type NewSessionTarget,
   type ProjectChoice,
@@ -95,7 +95,7 @@ const STACKED_MENU_MIN_WIDTH = 220;
 
 /** Substitute the home dir prefix with ~ (display only; the boxes cut the path at its left). */
 function displayPath(path: string, homeDir?: string): string {
-  return homeDir && path.startsWith(homeDir) ? `~${path.slice(homeDir.length)}` : path;
+  return homeDir && (path === homeDir || path.startsWith(homeDir + "/")) ? `~${path.slice(homeDir.length)}` : path;
 }
 
 function worktreeLabel(worktree: WorktreeChoice): string {
@@ -239,11 +239,9 @@ export function ProjectWorktreePicker({
   const classic = !mobile;
   const { project, worktrees } = context;
   const current = currentWorktreeOf(context);
-  // Inline, the project's name as the menus name it: its display name, else
-  // its folder's, with the parent folder only where two projects share it.
-  const projectName = inline && project
-    ? describeProjectChoices(projectChoices(context)).find(({ choice }) => choice.key === project.key)
-    : undefined;
+  const knownProjects = projectChoices(context);
+  const currentAlias = project?.alias ?? knownProjects.find(p => p.key === project?.key)?.alias;
+  const projectLabel = projectLabels(knownProjects.map(p => p.root), homeDir || context.homeDir);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -355,16 +353,13 @@ export function ProjectWorktreePicker({
   };
 
   const projectItems = (): SidebarMenuItem[] => {
-    const choices = describeProjectChoices(projectChoices(context)).map(({ choice, name, note }): SidebarMenuItem => {
+    const choices = knownProjects.map((choice): SidebarMenuItem => {
       const activity = projectActivity?.get(choice.key);
-      // A desktop shows the whole path, unless the user named the project:
-      // then that name alone, in the same code type; the tooltip keeps the path.
       const wholePath = classic && choice.alias === undefined;
       return {
         type: "item",
         id: `project:${choice.key}`,
-        label: wholePath ? displayPath(choice.root, homeDir) : name,
-        note: wholePath ? undefined : note ?? undefined,
+        label: choice.alias ?? projectLabel(choice.root),
         mono: classic,
         path: wholePath,
         title: choice.root,
@@ -525,22 +520,15 @@ export function ProjectWorktreePicker({
         aria-expanded={menu?.kind === "project"}
         onClick={(event) => openMenu("project", event.currentTarget)}
       >
-        {/* Inline: a folder icon, the name (cut at its end) and a chevron;
-            the tooltip is the path. The files': the whole path, cut at its
-            left (the folder name at its end is what tells paths apart), no
-            icon and no chevron: the path is the box. A project the user
-            named shows that name; the tooltip keeps the path. */}
         {inline && <FolderIcon size={12} className="project-picker-icon" />}
-        {/* A twin's parent folder is cut before its name, the "/" never. */}
         {inline && project ? (
           <span className="project-picker-name">
-            {project.alias === undefined && projectName?.note && <><span className="project-picker-parent">{projectName.note}</span>/</>}
-            <span className="project-picker-leaf">{project.alias ?? projectName?.name ?? projectNameOf(project.root)}</span>
+            <span className="project-picker-leaf">{currentAlias ?? projectLabel(project.root)}</span>
           </span>
-        ) : project?.alias !== undefined ? (
-          <span className="project-picker-label is-alias">{project.alias}</span>
+        ) : currentAlias !== undefined ? (
+          <span className="project-picker-label is-alias">{currentAlias}</span>
         ) : project ? (
-          <span className="project-picker-path"><span>{displayPath(project.root, homeDir)}</span></span>
+          <span className="project-picker-path"><span>{projectLabel(project.root)}</span></span>
         ) : (
           <span className="project-picker-label">{placeholder}</span>
         )}

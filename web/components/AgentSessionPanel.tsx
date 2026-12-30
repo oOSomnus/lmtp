@@ -1,4 +1,5 @@
 "use client";
+import { cacheRate } from "@/lib/usage-display";
 
 import type { Translate } from "@/lib/i18n/types";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -101,6 +102,7 @@ function usageTooltip(usage: SessionUsageSummary, t: Translate, locale: string):
     `${t("session.totalActive")}: ${formatActiveDuration(usage.totalActiveMs)}`,
     `${t("session.input")}: ${tokens.input.toLocaleString(locale)}`,
     `${t("session.output")}: ${tokens.output.toLocaleString(locale)}`,
+    ...(cacheRate(tokens) ? [t("session.cacheHitRate") + ": " + cacheRate(tokens)] : []),
     ...(tokens.cacheRead > 0 ? [`${t("session.cacheRead")}: ${tokens.cacheRead.toLocaleString(locale)}`] : []),
     ...(tokens.cacheWrite > 0 ? [`${t("session.cacheWrite")}: ${tokens.cacheWrite.toLocaleString(locale)}`] : []),
     `${t("session.total")}: ${tokens.total.toLocaleString(locale)}`,
@@ -128,6 +130,7 @@ function UsageLine({ usage, style }: { usage: SessionUsageSummary; style?: React
       {usage.tokens.total > 0 && (
         <span>{t("agentSwitcher.tokens", { count: formatCompactCount(usage.tokens.total) })}</span>
       )}
+      {cacheRate(usage.tokens) && <span>↻ {cacheRate(usage.tokens)}</span>}
       {cost && <span style={{ color: "var(--text-muted)" }}>{cost}</span>}
     </span>
   );

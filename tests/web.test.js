@@ -1,3 +1,4 @@
+import './isolate.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -142,12 +143,21 @@ test('Kanban uses the resolved target for trust and releases the runtime on ever
       cwd: source,
       mode: 'rpc',
       sessionManager: { getSessionId: () => id, getEntries: () => [] },
+      model: { provider: 'mock', id: 'current', reasoning: true },
       modelRegistry: { getAvailable: () => [] },
       ui: { setStatus() {}, notify() {} },
     }
     for (const fn of events.session_start) await fn({}, ctx)
     const call = (args) => dispatch(id, 'board', args)
+    const snapshot = await call({})
+    assert.ok(snapshot.models.includes('mock/current'))
+    assert.ok(snapshot.efforts['mock/current'].includes('high'))
     store.set(source, false)
+    await assert.rejects(
+      call({ action: 'send', model: 'mock/current', effort: 'high', text: 'current' }),
+      /project trust/,
+    )
+    await assert.rejects(call({ action: 'send', model: 'mock/unknown', text: 'unknown' }), /Unknown model/)
     await assert.rejects(call({ action: 'send', text: 'implicit' }), /project trust/)
     store.set(source, true)
     await assert.rejects(call({ action: 'send', text: 'explicit', cwd: target }), /project trust/)
@@ -219,4 +229,13 @@ test('Kanban read-only connections tolerate a short exclusive writer lock', asyn
   } finally {
     boards.close()
   }
+})
+
+test('Linux memory handles missing swap counters and zero available bytes', async () => {
+  const { linuxMemory } = await import('../dist/src/system-usage.js')
+  const info = 'MemAvailable: 0 kB\nSwapTotal: 10 kB\n'
+  assert.deepEqual(linuxMemory(info), { available: 0, swap: undefined })
+  assert.equal(linuxMemory(info + 'SwapFree: 8 kB').swap, 2048)
+  assert.equal(linuxMemory(info + 'SwapFree: invalid').swap, undefined)
+  assert.equal(linuxMemory(info + 'SwapFree: 12 kB').swap, undefined)
 })

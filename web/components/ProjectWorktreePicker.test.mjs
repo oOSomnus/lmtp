@@ -54,10 +54,9 @@ test("inline: the project's name and the branch as text, no path and no notes", 
   const main = render({ layout: "inline", context: { ...context, currentWorktreePath: "/home/me/work/app" } });
   assert.match(main, /<span class="project-picker-path"><span>main<\/span><\/span><svg width="9"/);
   assert.doesNotMatch(html + main, /project-picker-note|project-picker-divider|is-name/);
-  // Twins get the parent folder and "/", dim, before the name, each in a
-  // span of its own: the parent is cut first, the name last.
+  // Duplicate folder names use home-relative paths.
   const twins = { ...context, projects: [...context.projects, { key: "old-key", root: "/home/me/old/app" }] };
-  assert.match(render({ layout: "inline", context: twins }), /<span class="project-picker-name"><span class="project-picker-parent">work<\/span>\/<span class="project-picker-leaf">app<\/span><\/span>/);
+  assert.match(render({ layout: "inline", context: twins, homeDir: "/home/me" }), /<span class="project-picker-name"><span class="project-picker-leaf">~\/work\/app<\/span><\/span>/);
   // The files tab's own: activity elsewhere and the hint for a missing worktree list.
   assert.doesNotMatch(render({ layout: "inline", projectActivity: new Map([["lib-key", { running: 1, unread: 0 }]]) }), /project-picker-activity/);
   // The files' boxes keep their paths and notes.
@@ -90,11 +89,11 @@ test("row: the files' boxes below the sessions, side by side, with everything th
   assert.doesNotMatch(render({ layout: "inline", context: mainContext }), /project-picker-note/);
 });
 
-test("stacked: main's two boxes, the project's whole path and the worktree's branch with its notes", () => {
+test("stacked: main's two boxes, the project's short name and the worktree's branch with its notes", () => {
   const html = render({ homeDir: "/home/me" });
   assert.match(html, /^<div class="project-picker is-stacked" role="group" aria-label="Project and worktree">/);
-  // The project box is its path, cut at its left: no folder icon, no name, no chevron.
-  assert.match(html, /<button type="button" class="project-picker-button is-project" title="\/home\/me\/work\/app" aria-haspopup="menu" aria-expanded="false"><span class="project-picker-path"><span>~\/work\/app<\/span><\/span><\/button>/);
+  // The project box keeps the full path in its tooltip.
+  assert.match(html, /<button type="button" class="project-picker-button is-project" title="\/home\/me\/work\/app" aria-haspopup="menu" aria-expanded="false"><span class="project-picker-path"><span>app<\/span><\/span><\/button>/);
   assert.doesNotMatch(html, /project-picker-divider|is-name/);
   // A linked checkout: its branch icon in the accent, the branch, how many checkouts there are.
   assert.match(html, /<svg width="11" height="11"[^>]*class="project-picker-icon is-linked"[\s\S]*?<\/svg><span class="project-picker-path"><span>feature\/x<\/span><\/span><span class="project-picker-note">2<\/span><svg width="9" height="9"[^>]*class="project-picker-chevron sidebar-icon-down"/);
@@ -105,8 +104,8 @@ test("stacked: main's two boxes, the project's whole path and the worktree's bra
   // A checkout without a branch shows its path.
   const detached = render({ homeDir: "/home/me", context: { ...context, worktrees: [context.worktrees[0], { ...context.worktrees[1], branch: null }] } });
   assert.match(detached, /<span class="project-picker-path"><span>~\/work\/app-worktrees\/feature<\/span><\/span>/);
-  // Without the home folder the path shows as it is.
-  assert.match(render(), /<span class="project-picker-path"><span>\/home\/me\/work\/app<\/span><\/span>/);
+  // Unique names also work without a home folder.
+  assert.match(render(), /<span class="project-picker-path"><span>app<\/span><\/span>/);
   assert.doesNotMatch(html, /style=/, "no inline styles");
 });
 

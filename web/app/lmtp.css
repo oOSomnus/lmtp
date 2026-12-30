@@ -27,7 +27,11 @@ html[data-theme='light'] {
   --font-noto-mono: 'Geist Mono', 'SFMono-Regular', Consolas, monospace;
   --lift: none;
   --well: none;
-  --control-radius: 8px;
+  --radius-small: 8px;
+  --control-radius: 12px;
+  --radius-card: 16px;
+  --radius-panel: 20px;
+  --radius-dialog: 24px;
   --workspace-gap: 12px;
 }
 html[data-theme='dark'] {
@@ -321,7 +325,7 @@ h2 {
 .lm article {
   padding: 16px;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--radius-panel);
   box-shadow: var(--lift);
   display: grid;
   gap: 12px;
@@ -376,13 +380,14 @@ h2 {
 .lm-board section {
   color: var(--text);
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--radius-panel);
   box-shadow: var(--well);
   background: var(--bg-panel);
   min-height: 280px;
   padding: 12px;
 }
 .lm .lm-card {
+  border-radius: var(--radius-card);
   color: var(--text);
   width: 100%;
   display: grid;
@@ -493,7 +498,7 @@ h2 {
 .lm-split aside {
   padding: 16px;
   background: var(--bg-panel);
-  border-radius: 12px;
+  border-radius: var(--radius-panel);
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -667,7 +672,7 @@ h2 {
   width: 76px;
   min-height: 32px;
   min-width: 0;
-  border-radius: 0;
+  border-radius: var(--radius-small);
   color: var(--text);
   background: currentColor;
 }
@@ -710,4 +715,54 @@ h2 {
 .lm .workspace-job-list [aria-current='true'] {
   border-color: var(--accent);
   background: var(--bg-selected);
+}
+
+.lm-day {
+  min-width: 0;
+  margin-block: 12px;
+}
+.lm .lm-day > button[aria-expanded] {
+  width: 100%;
+  justify-content: flex-start;
+  text-align: start;
+  color: var(--text-muted);
+  border-color: transparent;
+  background: transparent;
+  font-size: 13px;
+  padding: 6px 8px;
+}
+.lm .lm-day > button[aria-expanded]:hover {
+  background: var(--bg-hover);
+}
+.lm .lm-day > button[aria-expanded] + .lm-card-wrap {
+  margin-top: 4px;
+}
+.config-panel-root.is-modal .config-panel-surface {
+  border-radius: var(--radius-dialog);
+}
+.lm-card-wrap {
+  position: relative;
+  margin-top: 12px;
+}
+.lm .lm-card-wrap > .lm-card {
+  margin-top: 0;
+}
+.lm .lm-card-wrap:has(.lm-card-action) > .lm-card {
+  padding-inline-end: 44px;
+}
+.lm .lm-card-wrap > .lm-card-action {
+  position: absolute;
+  inset-inline-end: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  background: transparent;
+  border-color: transparent;
+  color: var(--text-muted);
+}
+.lm .lm-card-action:is(:hover, :focus-visible) {
+  color: var(--text);
+  background: var(--bg-hover);
 }

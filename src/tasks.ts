@@ -67,6 +67,27 @@ export class Tasks {
  CREATE TABLE IF NOT EXISTS items(id TEXT PRIMARY KEY, data TEXT);
  CREATE TABLE IF NOT EXISTS events(id TEXT, time INTEGER, data TEXT);
  CREATE TABLE IF NOT EXISTS agents(id TEXT PRIMARY KEY, data TEXT);`)
+    if (
+      !this.db
+        .prepare('PRAGMA table_info(runs)')
+        .all()
+        .some((c) => c.name === 'inputTokens')
+    ) {
+      this.db.exec('BEGIN IMMEDIATE')
+      try {
+        if (
+          !this.db
+            .prepare('PRAGMA table_info(runs)')
+            .all()
+            .some((c) => c.name === 'inputTokens')
+        )
+          this.db.exec('ALTER TABLE runs ADD COLUMN inputTokens INTEGER')
+        this.db.exec('COMMIT')
+      } catch (error) {
+        this.db.exec('ROLLBACK')
+        throw error
+      }
+    }
     for (const r of this.db.prepare("SELECT DISTINCT pid FROM runs WHERE status='running'").all()) {
       try {
         process.kill(Number(r.pid), 0)
