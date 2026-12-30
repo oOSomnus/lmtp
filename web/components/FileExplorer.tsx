@@ -1,5 +1,6 @@
 "use client";
 
+import { ProgressBar } from "./ProgressBar";
 import { createContext, forwardRef, useContext, useState, useCallback, useEffect, useImperativeHandle, useMemo, useRef } from "react";
 import { getFileIcon, FolderIcon } from "./FileIcons";
 import { CopyIcon, DownloadIcon, FolderOpenIcon, FolderPlusIcon, MentionIcon, MentionPathIcon, MoreIcon, PencilIcon, TrashIcon } from "./SidebarIcons";
@@ -1864,8 +1865,8 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
               {uploadPhase === "uploading" && <span style={{ fontSize: 10 }}>{uploadProgress}%</span>}
             </div>
             {uploadPhase === "uploading" && (
-              <div style={{ height: 3, marginTop: 4, overflow: "hidden", borderRadius: 2, background: "var(--border)" }}>
-                <div style={{ width: `${uploadProgress}%`, height: "100%", background: "var(--text-muted)", transition: "width 120ms ease" }} />
+              <div style={{ marginTop: 4 }}>
+                <ProgressBar compact label={t("files.uploading", {progress:uploadProgress})} value={uploadProgress} />
               </div>
             )}
           </div>

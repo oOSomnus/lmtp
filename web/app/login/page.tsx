@@ -61,24 +61,26 @@ function LoginForm() {
     <main className="web-login-page">
       <div className="web-login-shell">
         <header className="web-login-brand">
-          <Image src="/lmtp.svg" width={52} height={52} alt="" priority />
+          <Image src="/lmtp.svg" width={40} height={40} alt="" priority />
           <div>
             <h1>lmtp</h1>
             <p>{t("auth.prompt")}</p>
           </div>
         </header>
         <form className="web-login-form" onSubmit={submit}>
+          <label className="web-login-label" htmlFor="web-login-password">{t("auth.password")}</label>
           <div className="web-login-composer">
-            <label className="web-login-label" htmlFor="web-login-password">{t("auth.password")}</label>
             <input
               ref={inputRef}
               id="web-login-password"
               type={showPassword ? "text" : "password"}
               onChange={(event) => {
                 setPassword(event.target.value);
+                if (error) setError("");
                 if (!event.target.value) setShowPassword(false);
               }}
-              placeholder={t("auth.password")}
+              aria-invalid={!!error}
+              aria-describedby="web-login-error"
               autoComplete="current-password"
               autoFocus
               required
@@ -95,15 +97,11 @@ function LoginForm() {
             >
               {showPassword ? <EyeOffIcon size={16} /> : <EyeIcon size={16} />}
             </button>
-            <button type="submit" disabled={busy || !password}>
-              <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <line x1="2" y1="7" x2="11" y2="7" />
-                <polyline points="7.5 3 12 7 7.5 11" />
-              </svg>
-              {busy ? t("auth.loggingIn") : t("auth.logIn")}
-            </button>
           </div>
-          <p className="web-login-error" role="alert" aria-live="polite">{error}</p>
+          <p id="web-login-error" className="web-login-error" role="alert" aria-live="polite">{error}</p>
+          <button type="submit" disabled={busy || !password}>
+            {busy ? t("auth.loggingIn") : t("auth.logIn")}
+          </button>
         </form>
       </div>
     </main>

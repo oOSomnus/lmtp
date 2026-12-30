@@ -8,10 +8,37 @@ import { field, menu, pick } from './settings-ui.js'
 import { MemoryModelError } from './memory-model.js'
 import { judge } from './promotion.js'
 
+// CLI and browser drafts use the same validation, migration guard and credential lifetime.
+export async function applyMemorySettings(
+  ctx: ExtensionContext,
+  initial: ReturnType<typeof settings>,
+  cfg: typeof initial.cfg,
+  test: boolean,
+) {
+  const { llm, embeddings } = cfg
+  const shared = llm.provider === 'pi'
+  if (!configuredLLM(llm) || (shared && !levels(ctx, llm.model).length)) return 'model'
+  if (test) {
+    await judge('Return an empty items array.', {}, { cfg, apiKey: initial.apiKey }, ctx)
+    return
+  }
+  if (JSON.stringify(initial) !== JSON.stringify(settings())) return 'stale'
+  const { home } = initial
+  if (
+    existsSync(join(home, 'postgres')) &&
+    JSON.stringify(embeddings) !== JSON.stringify(initial.cfg.embeddings)
+  )
+    return 'migration'
+  // Legacy remote embeddings still need their original endpoint and key.
+  const releaseLegacy = shared && (embeddings.provider === 'local' || embeddings.source)
+  if (releaseLegacy) llm.baseUrl = ''
+  atomic(join(home, 'config.json'), cfg)
+  if (releaseLegacy && initial.apiKey) atomic(join(home, 'credentials.json'), { apiKey: '' })
+}
+
 export async function configureMemory(ctx: ExtensionContext) {
   const { ui } = ctx
   const initial = settings()
-  const { home } = initial
   const cfg = structuredClone(initial.cfg)
   const { llm, embeddings, reranker } = cfg
   for (;;) {
@@ -70,31 +97,23 @@ export async function configureMemory(ctx: ExtensionContext) {
       }
       if (n === 3) reranker.provider = (await ui.select('Reranker', ['local', 'rrf'])) || reranker.provider
       if (n === 4 || n === 5) {
-        if (!configuredLLM(llm) || (shared && !levels(ctx, llm.model).length)) {
-          ui.notify('Select an available Pi model', 'error')
+        const error = await applyMemorySettings(ctx, initial, cfg, n === 4)
+        if (error) {
+          ui.notify(
+            {
+              model: 'Select an available Pi model',
+              stale: 'Settings changed. Reopen Memory.',
+              migration: 'Embedding changes require migration of the existing database.',
+            }[error],
+            'error',
+          )
+          if (error === 'stale') return false
           continue
         }
         if (n === 4) {
-          await judge('Return an empty items array.', {}, { cfg, apiKey: initial.apiKey }, ctx)
           ui.notify('Memory model responded with valid JSON')
           continue
         }
-        if (JSON.stringify(initial) !== JSON.stringify(settings())) {
-          ui.notify('Settings changed. Reopen Memory.', 'error')
-          return false
-        }
-        if (
-          existsSync(join(home, 'postgres')) &&
-          JSON.stringify(embeddings) !== JSON.stringify(initial.cfg.embeddings)
-        ) {
-          ui.notify('Embedding changes require migration of the existing database.', 'error')
-          continue
-        }
-        // Legacy remote embeddings still need their original endpoint and key.
-        const releaseLegacy = shared && (embeddings.provider === 'local' || embeddings.source)
-        if (releaseLegacy) llm.baseUrl = ''
-        atomic(join(home, 'config.json'), cfg)
-        if (releaseLegacy && initial.apiKey) atomic(join(home, 'credentials.json'), { apiKey: '' })
         ui.notify('Hindsight saved. Service reloads on next use.')
         return true
       }

@@ -11,6 +11,8 @@ import "./debug-panel.css";
 import "./system-panels.css";
 import "./session-info.css";
 
+import "./tokens.css";
+import "./base.css";
 import "./lmtp.css";
 export const metadata: Metadata = {
   title: "lmtp",

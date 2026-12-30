@@ -23,21 +23,23 @@ export function systemUsage() {
   }
   const total = totalmem()
   let available = freemem(),
-    swap: number | undefined
+    swap: number | undefined,
+    swapTotal: number | undefined
   if (process.platform === 'linux') {
     try {
       const info = readFileSync('/proc/meminfo', 'utf8')
-      const memory = linuxMemory(info)
+      const memory = linuxMemory(info, true)
       available = memory.available ?? available
       swap = memory.swap
+      swapTotal = memory.swapTotal
     } catch {
       // procfs may be unavailable inside a container.
     }
   }
-  return { cpu, total, available, swap }
+  return { cpu, total, available, swap, swapTotal }
 }
 
-export function linuxMemory(info: string) {
+export function linuxMemory(info: string, includeCapacity = false) {
   const bytes = (key: string) => {
     const value = Number(info.match(new RegExp('^' + key + ': +([0-9]+) +kB$', 'm'))?.[1]) * 1024
     return Number.isFinite(value) ? value : undefined
@@ -46,6 +48,7 @@ export function linuxMemory(info: string) {
   const free = bytes('SwapFree')
   return {
     available: bytes('MemAvailable'),
+    ...(includeCapacity && size && free !== undefined && free <= size ? { swapTotal: size } : {}),
     swap: size && free !== undefined && free <= size ? size - free : undefined,
   }
 }

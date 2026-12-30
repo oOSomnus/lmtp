@@ -8,12 +8,12 @@ import {
   type ExtensionFactory,
 } from '@earendil-works/pi-coding-agent'
 import { existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { Type } from 'typebox'
 import { isCheck, type Board, type Job, type Letter } from '../src/kanban.js'
 import { dir, type Config } from '../src/home.js'
-import { bundle, install, commands, workspace } from '../src/pstack.js'
+import { bundle, install, workspace } from '../src/pstack.js'
 import { result } from '../src/common.js'
 import type { Activity } from '../src/session-data.js'
 import { memory } from './memory.js'
@@ -23,6 +23,24 @@ import { search } from './search.js'
 import { teamKit } from './team-kit.js'
 import { question } from './questions.js'
 import { context } from './context.js'
+
+export function implementationBash(command: string): boolean {
+  const c = command.trim()
+  if (!c) return false
+  if (/(^|[;&|]\s*)(rm|mv|cp|touch|mkdir|tee|patch|apply|chmod|chown|ln|truncate|dd)\b/.test(c)) return true
+  if (/(^|[^<])>{1,2}(?!&)/.test(c)) return true
+  if (/\bsed\s+[^\n]*-i\b/.test(c)) return true
+  if (
+    /\bgit\s+(?:add|commit|checkout|switch|reset|merge|rebase|apply|stash|worktree|restore|clean|pull|push)\b/.test(
+      c,
+    )
+  )
+    return true
+  if (/\b(?:npm|pnpm|yarn|bun)\s+(?:test|run|install|ci|exec|build|publish)\b/.test(c)) return true
+  if (/\b(?:npx|tsc|vite|next|jest|vitest|pytest|make|cargo)\b/.test(c)) return true
+  if (/\b(?:node|python|python3|deno)\s+/.test(c)) return true
+  return false
+}
 
 export async function operate(
   board: Board,
@@ -52,6 +70,7 @@ export async function operate(
       : SessionManager.create(cwd, folder)
   manager.appendCustomEntry('lmtp-pstack', true)
   const skill = join(bundle, 'skills', 'poteto-mode')
+  const figureItOut = resolve(skill, '..', 'figure-it-out', 'SKILL.md')
   board.update(
     j.id,
     { file: manager.getSessionFile(), operatorId: manager.getSessionId() },
@@ -150,10 +169,26 @@ export async function operate(
         [summary, detail].filter(Boolean).join('\n'),
       )
     })
-    pi.on('tool_call', async (e) => {
+    pi.on('tool_call', async (e, ctx) => {
       if (signal.aborted || letter) return { block: true, reason: 'Operator turn closed' }
       if (e.toolName === 'read' && typeof e.input.path === 'string' && e.input.path.endsWith('SKILL.md'))
         board.update(j.id, {}, 'Skill · ' + e.input.path)
+      if (
+        agent === 'Operator' &&
+        !isolated &&
+        (['edit', 'write', 'worktree_apply'].includes(e.toolName) ||
+          (e.toolName === 'bash' &&
+            implementationBash(String((e.input as Record<string, unknown>).command || '')))) &&
+        activity.tasks &&
+        activity.tasks.db(ctx).list().length === 0
+      )
+        return {
+          block: true,
+          reason:
+            'Poteto mode: create the task plan with task_create before editing or running implementation commands. Read the matching playbook under ' +
+            join(skill, 'playbooks') +
+            ' and copy its steps into task_create first; include a required root task and phase tasks.',
+        }
       if (
         isolated ||
         (!['edit', 'write', 'bash', 'worktree_apply'].includes(e.toolName) && !e.toolName.startsWith('mcp__'))
@@ -197,7 +232,36 @@ export async function operate(
   }
   const operator: ExtensionFactory = (pi) => {
     guard(pi, false)
+    let silentTools = 0
+    let spawned = false
+    pi.on('message_end', ({ message: m }) => {
+      if (m.role !== 'assistant' || signal.aborted) return
+      const text = m.content
+        .filter((c) => c.type === 'text')
+        .map((c) => c.text)
+        .join('')
+        .trim()
+      if (text) silentTools = 0
+    })
+    pi.on('tool_execution_end', () => {
+      if (signal.aborted || letter) return
+      silentTools++
+      if (silentTools < 8) return
+      silentTools = 0
+      pi.sendMessage(
+        {
+          customType: 'lmtp-operator-progress',
+          content:
+            'Poteto mode checkpoint: you have run 8 tool calls without a visible progress update. Post a short visible progress update now (stage, what changed, next step), check the task plan is created and current with task_create/task_update' +
+            (spawned ? '' : ', and delegate independent work with spawn_agent') +
+            '. Do not work in silence.',
+          display: false,
+        },
+        { deliverAs: 'steer' },
+      )
+    })
     pi.on('tool_result', (e) => {
+      if (!e.isError && e.toolName === 'spawn_agent') spawned = true
       if (!e.isError && ['task_create', 'task_update'].includes(e.toolName)) {
         const t = e.input
         board.update(
@@ -215,11 +279,31 @@ export async function operate(
     pi.on('before_agent_start', (e) => ({
       systemPrompt:
         e.systemPrompt +
-        '\nYou are the Poteto Kanban operator. Work asynchronously. On resumption inspect outstanding tasks, agents and relevant evidence. Treat memory as hints. Avoid repeating completed work. Select and read matching skills from ' +
-        bundle +
-        '/skills (' +
-        [...commands.keys()].join(', ') +
-        ') and available workspace skills. Complete simple work directly. Plan, delegate and validate when useful. State verification limits explicitly. Match each assignment to the task owner. Use general for questions, researcher for investigation, architect for design, worker for implementation. Reviewers are read-only and cannot run commands. Use verifier for executable checks. Use shared isolation or explicitly selected non-sensitive snapshot_paths for local changes. Do not inspect parent transcripts for project context. Reuse test evidence unless the inputs changed or a failure needs diagnosis. For extended work state the goal and scope in a public progress update. Read the applicable Poteto leaf skills before applying them. Report a concise status after delegation and after checks, including blockers. When compressing, use the registered tool schema and validation feedback. When blocked on running workers use wait_agent. Review evidence, correct defects and update tasks. Only contact the user for essential unresolved decisions via ask_user, blockers via kanban_finish Assistance, or verified results via kanban_finish Delivery. End the turn immediately after sending. Your visible messages appear in the task conversation. Give short progress updates at significant milestones without exposing private reasoning or secrets. Do not publish, delete, or contact others without authorization.\n' +
+        '\n# Poteto Kanban operator contract (mandatory)\n' +
+        'You are the Poteto Kanban operator. Work asynchronously. Poteto mode is active and these rules override conflicting base instructions. On resumption inspect outstanding tasks, agents and relevant evidence. Treat memory as hints and avoid repeating completed work.\n' +
+        '\n## Startup gate (first turn)\n' +
+        '1. Before any tool call, your first visible message restates the user goal and the smallest change that satisfies it.\n' +
+        '2. Select the matching playbook from ' +
+        join(skill, 'playbooks') +
+        ' and read it before planning implementation. For large, cross-cutting or unattended work read ' +
+        figureItOut +
+        '. The multi-phase-plan.md playbook is plan-only; do not use it to implement.\n' +
+        '3. Copy the playbook steps into task_create calls before editing files or running implementation commands. Create one required root task and phase tasks with title, goal, acceptance, owner and dependencies. Implementation is blocked until at least one task exists.\n' +
+        '4. State the goal and scope in a short public progress update before the first edit.\n' +
+        '\n## Progress and tasks\n' +
+        'Post short visible progress updates at every stage boundary: before starting a stage, after delegation, after verification, and when blocked. Do not expose private reasoning or secrets. After each stage update the task with task_update (status, progress, evidenceIds, result). Keep the task list current so the board shows progress. Do not run long silent chains of tool calls.\n' +
+        '\n## Delegation\n' +
+        'Guard the context window. Route independent investigation, large reads, large outputs, implementation and checks to subagents with spawn_agent; keep planning, decisions and synthesis in this thread. Use role worker for implementation, researcher for investigation, architect for design, reviewer for read-only review, verifier for executable checks, general for questions. Always pass task_id and an explicit scope; use shared isolation or non-sensitive snapshot_paths for local changes. Every spawn kickoff begins with the worker.md instruction. Review diffs/evidence yourself, correct defects and update the task; do not accept unverified work. Do not inspect parent transcripts for project context.\n' +
+        '\n## Finish\n' +
+        'Hand simple work directly only after the task plan exists. Use wait_agent while workers run. Only contact the user for essential unresolved decisions via ask_user, blockers via kanban_finish Assistance, or verified results via kanban_finish Delivery. Before Delivery ensure every required task is completed or cancelled, no worker is running, and tasks record evidence/results. End the turn immediately after sending. Match each assignment to the task owner. Reuse test evidence unless the inputs changed or a failure needs diagnosis. State verification limits explicitly. Do not publish, delete, or contact others without authorization. When compressing, use the registered tool schema and validation feedback.\n' +
+        '\n## Paths\n' +
+        '- Skill: ' +
+        join(skill, 'SKILL.md') +
+        '\n- Playbooks: ' +
+        join(skill, 'playbooks') +
+        '\n- Worker brief: ' +
+        join(skill, 'worker.md') +
+        '\n\n## Poteto mode SKILL.md (full reference)\n' +
         readFileSync(join(skill, 'SKILL.md'), 'utf8'),
     }))
     if (cfg.askUser)
@@ -250,14 +334,16 @@ export async function operate(
       }),
       async execute(_, p, s, u, c) {
         if (letter || busy() || !p.body.trim()) throw Error('Finish all workers and provide one message')
-        if (
-          p.kind === 'Delivery' &&
-          activity
-            .tasks!.db(c)
-            .list()
-            .some((t) => t.required && !['completed', 'cancelled'].includes(t.status))
-        )
-          throw Error('Resolve required tasks or request assistance first')
+        const tasks = activity.tasks ? activity.tasks.db(c).list() : []
+        if (!tasks.length) throw Error('Poteto mode: create a task plan with task_create before finishing')
+        if (tasks.some((t) => t.status === 'running'))
+          throw Error('Finish active tasks with task_update before delivery')
+        if (p.kind === 'Delivery') {
+          if (tasks.some((t) => t.required && !['completed', 'cancelled'].includes(t.status)))
+            throw Error('Resolve required tasks or request assistance first')
+          if (!tasks.some((t) => t.progress || t.result || ['completed', 'cancelled'].includes(t.status)))
+            throw Error('Update task progress with task_update before delivery')
+        }
         letter = p
         return result('Queued. End turn.')
       },

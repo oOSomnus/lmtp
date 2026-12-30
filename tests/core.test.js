@@ -19,6 +19,7 @@ const tmp = mkdtempSync(join(tmpdir(), 'lmtp-test-'))
 process.env.LMTP_HOME = join(tmp, 'lmtp')
 const { repo, preferences, safeText } = await import('../dist/src/repository.js')
 const { memory } = await import('../dist/extensions/memory.js')
+const { implementationBash } = await import('../dist/extensions/operator.js')
 const { serviceEnvironment, Bank } = await import('../dist/src/hindsight.js')
 const { promote } = await import('../dist/src/promotion.js')
 const { defaults } = await import('../dist/src/home.js')
@@ -1951,4 +1952,25 @@ test('Kanban archives only finished jobs and restores history without requeueing
   } finally {
     board.db.close()
   }
+})
+
+test('Poteto operator gates implementation shell commands until tasks exist', () => {
+  for (const command of [
+    'npm test --workspace web',
+    'npm run build',
+    'git commit -am change',
+    'rm -rf dist',
+    'echo hi > out.txt',
+    'sed -i s/a/b/ file.ts',
+    'node scripts/build.mjs',
+  ])
+    assert.equal(implementationBash(command), true, command)
+  for (const command of [
+    'git status --short',
+    'git diff -- README.md',
+    'ls -la',
+    'cat README.md',
+    'grep -R "needle" src',
+  ])
+    assert.equal(implementationBash(command), false, command)
 })

@@ -1,5 +1,6 @@
 'use client'
 import { hitRate } from '@/lib/usage-display'
+import { ProgressBar } from './ProgressBar'
 import { useRef, type ReactNode } from 'react'
 import type { useI18n } from '@/hooks/useI18n'
 export type Q = {
@@ -233,7 +234,7 @@ export function RuntimePanel({ runtime }: { runtime: Data['runtime'] }) {
             {r.agent || r.entry} · {r.status} · {new Date(r.started).toLocaleString()}
           </b>
           <small>
-            {r.tokens} tokens · {r.cached} cached {hitRate(r.cached, r.inputTokens)} · ${r.cost.toFixed(4)}
+            {r.tokens} tokens, {r.cached} cached {hitRate(r.cached, r.inputTokens)}, ${r.cost.toFixed(4)}
           </small>
           <small>
             {r.id} {r.parent && ' ← ' + r.parent}
@@ -249,4 +250,43 @@ export function RuntimePanel({ runtime }: { runtime: Data['runtime'] }) {
       ))}
     </details>
   ) : null
+}
+
+export function TaskDetails({ task, t }: { task: Data['tasks'][number]; t: T }) {
+  const ratio = /^\s*(\d+)\s*\/\s*(\d+)\s*$/.exec(task.progress || '')
+  const rows: [string, ReactNode][] = ([
+    ['lmtp.Goal', task.goal],
+    ['lmtp.Summary', task.summary],
+    ['lmtp.Acceptance', task.acceptance?.length ? <ul>{task.acceptance.map((x) => <li key={x}>{x}</li>)}</ul> : undefined],
+    ['lmtp.Depends', task.depends.length ? task.depends.join(', ') : undefined],
+    ['lmtp.Blocked', task.blockedReason],
+    ['lmtp.Evidence', task.evidenceIds?.length ? task.evidenceIds.join(', ') : undefined],
+    ['lmtp.NextAction', task.nextAction],
+    ['lmtp.Result', task.result],
+  ] as [string, ReactNode][]).filter(([, value]) => value !== undefined && value !== '')
+  return (
+    <div className="lm-task-detail">
+      {(task.progress || rows.length > 0) && (
+        <dl className="lm-fields">
+          {task.progress && (
+            <div className="lm-form-row">
+              <dt>{t('lmtp.Progress')}</dt>
+              <dd>
+                {ratio && Number(ratio[2]) > 0 && (
+                  <ProgressBar compact label={t('lmtp.Progress')} value={Number(ratio[1])} max={Number(ratio[2])} />
+                )}
+                <span>{task.progress}</span>
+              </dd>
+            </div>
+          )}
+          {rows.map(([key, value]) => (
+            <div className="lm-form-row" key={key}>
+              <dt>{t(key as Parameters<T>[0])}</dt>
+              <dd>{value}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </div>
+  )
 }

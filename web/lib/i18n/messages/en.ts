@@ -2027,6 +2027,16 @@ export const enMessages = {
   "i18n.taskFailed": "Task stopped with an error.",
   "i18n.attentionNeeded": "Pi needs your attention",
   "i18n.extensionInputNeeded": "An extension is waiting for your input.",
+  "lmtp.Goal": "Goal",
+  "lmtp.Acceptance": "Acceptance criteria",
+  "lmtp.Owner": "Owner",
+  "lmtp.Depends": "Depends on",
+  "lmtp.Progress": "Progress",
+  "lmtp.Blocked": "Blocked",
+  "lmtp.Evidence": "Evidence",
+  "lmtp.NextAction": "Next action",
+  "lmtp.Result": "Result",
+  "lmtp.Summary": "Summary",
 } satisfies Record<string, string>;
 
 /** Pi Web 内置英语语言包。 */

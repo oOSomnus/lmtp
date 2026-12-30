@@ -1,3 +1,4 @@
+import { createMemoryPanel } from '../src/memory-web.js'
 import { expose } from '../src/web.js'
 import { lineage, scopes, indexFor, beforeGit, afterGit } from '../src/lineage.js'
 import { CancellableLoader } from '@earendil-works/pi-tui'
@@ -414,7 +415,14 @@ export function memory(
   }
   let memoryView: Awaited<ReturnType<typeof inventory>> | undefined
   let openedBranch: string | undefined
-  expose(pi, 'memory', async (ctx, { action, text, id }) => {
+  const panel = createMemoryPanel(
+    cfg,
+    toggle,
+    (r) => banks(r, cfg),
+    () => configured.clear(),
+  )
+  expose(pi, 'memory', async (ctx, { action, text, id, memory }) => {
+    if (action === 'panel') return panel(ctx, memory)
     const r = repo(ctx.cwd)
     if (!r) throw Error('Requires a named Git branch')
     if (action === 'inventory') {

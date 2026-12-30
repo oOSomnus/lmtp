@@ -34,7 +34,7 @@
   width: 100%;
   min-height: 38px;
   align-items: center;
-  padding: 8px 12px;
+  padding: var(--space-xs) var(--space-sm);
   border: none;
   border-bottom: 1px solid var(--border);
   background: transparent;
@@ -67,7 +67,7 @@
 
 /* the Tools panel (components/ToolDefinitionsPanel.tsx) */
 .tool-definition-scroll {
-  padding: 14px 16px 20px;
+  padding: 14px var(--space-md) 20px;
 }
 .tool-definition-section + .tool-definition-section {
   margin-top: 18px;
@@ -76,7 +76,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--space-xs);
   margin-bottom: 7px;
   color: var(--text-dim);
   font-size: 11px;
@@ -99,7 +99,7 @@
 .tool-definition-field {
   display: grid;
   grid-template-columns: minmax(88px, 0.75fr) minmax(0, 1.5fr);
-  gap: 12px;
+  gap: var(--space-sm);
   padding: 9px 0;
   border-bottom: 1px solid var(--border);
   font-size: 11px;
@@ -133,7 +133,7 @@
   color: var(--text);
 }
 .tool-definition-meta {
-  margin-top: 4px;
+  margin-top: var(--space-2xs);
   color: var(--text-dim);
 }
 .tool-definition-meta code {
@@ -152,7 +152,7 @@
   line-height: 1.5;
 }
 .tool-definitions-empty {
-  padding: 14px 12px;
+  padding: 14px var(--space-sm);
   color: var(--text-muted);
   font-size: 12px;
   font-style: italic;
@@ -163,13 +163,13 @@
     grid-template-columns: 112px minmax(0, 1fr);
   }
   .system-info-item {
-    padding: 8px 10px;
+    padding: var(--space-xs) 10px;
   }
   .system-info-item.nested {
-    padding-left: 16px;
+    padding-left: var(--space-md);
   }
   .tool-definition-scroll {
-    padding: 12px;
+    padding: var(--space-sm);
   }
   .tool-definition-field {
     grid-template-columns: minmax(74px, 0.7fr) minmax(0, 1.3fr);
@@ -179,7 +179,7 @@
 
 /* the System panel (components/SystemPromptPanel.tsx) */
 .system-prompt-scroll {
-  padding: 12px 16px;
+  padding: var(--space-sm) var(--space-md);
 }
 .system-prompt-text {
   color: var(--text-muted);

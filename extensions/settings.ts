@@ -1,3 +1,5 @@
+import { expose, registeredFeatures } from '../src/web.js'
+import { restartRequired, webSettings } from '../src/web-settings.js'
 import { label, status } from './context.js'
 import { roles, modes } from '../src/roles.js'
 import { SettingsManager, type ExtensionAPI, type ExtensionContext } from '@earendil-works/pi-coding-agent'
@@ -51,6 +53,11 @@ export function settingsExtension(
     if (ctx.mode === 'tui') detach = attachSettings((group) => open(ctx, group))
   })
   pi.on('session_shutdown', () => detach?.())
+  expose(pi, 'settings', (ctx, input) => webSettings(pi, ctx, cfg, running, sync, input))
+  expose(pi, 'capabilities', (ctx) => ({
+    features: registeredFeatures(ctx),
+    restart: restartRequired(running),
+  }))
   pi.registerCommand('lmtp-settings', { description: 'Configure lmtp', handler: (_, ctx) => open(ctx) })
   return open
   async function open(ctx: ExtensionContext, initial?: Group) {

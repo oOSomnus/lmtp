@@ -117,11 +117,23 @@ globalThis.fetch = async (input, options) => {
     calls.length = 0
     if (!tools.length)
       calls.push(call('ask_user', { questions: [{ type: 'text', question: 'Board preference?' }] }))
-    if (latest?.includes('board-answer') && tools.length === 1)
+    const boardAnswer = latest?.includes('board-answer')
+    if (boardAnswer && tools.length === 1)
+      calls.push(call('task_create', { title: 'Board task', required: true }))
+    if (boardAnswer && tools.length === 2)
       calls.push(call('spawn_agent', { role: 'general', prompt: 'board worker' }))
-    if (tools.length === 2) calls.push(call('wait_agent', { timeout: 5000 }))
-    if (tools.length === 3) calls.push(call('wait_agent', { timeout: 5000 }))
-    if (tools.length === 4)
+    if (boardAnswer && tools.length === 3) calls.push(call('wait_agent', { timeout: 5000 }))
+    if (boardAnswer && tools.length === 4) calls.push(call('wait_agent', { timeout: 5000 }))
+    if (boardAnswer && tools.length === 5)
+      calls.push(
+        call('task_update', {
+          id: 'task-1',
+          status: 'completed',
+          progress: 'Board worker verified',
+          result: 'Board verified delivery',
+        }),
+      )
+    if (boardAnswer && tools.length === 6)
       calls.push(call('kanban_finish', { kind: 'Delivery', body: 'Board verified delivery' }))
     const schema = body.tools.find((t) => t.function.name === 'spawn_agent').function.parameters
     if ('model' in schema.properties) throw Error('Operator can select a model')

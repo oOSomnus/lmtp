@@ -56,6 +56,10 @@ function environment() {
   return { env, home }
 }
 export async function graphInfo(cwd: string, rebuild = false) {
+  const { service, repositories } = await graphStatus(cwd, rebuild)
+  return [version, service, repositories].join('\n')
+}
+export async function graphStatus(cwd: string, rebuild = false) {
   const { env, home } = environment()
   const cmd = await binary()
   const run = async (...args: string[]) =>
@@ -71,13 +75,11 @@ export async function graphInfo(cwd: string, rebuild = false) {
       await client.close()
     }
   }
-  return (
-    version +
-    '\n' +
-    (await run('daemon', 'status').catch(() => 'Daemon stopped')) +
-    '\n' +
-    (await run('repos').catch(() => 'No index'))
-  )
+  return {
+    version,
+    service: await run('daemon', 'status').catch(() => 'Daemon stopped'),
+    repositories: await run('repos').catch(() => 'No index'),
+  }
 }
 export async function connect(cwd: string) {
   const path = git(cwd, 'rev-parse', '--show-toplevel')

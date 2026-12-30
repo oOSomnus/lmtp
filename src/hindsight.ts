@@ -95,21 +95,24 @@ export class LocalService {
   }
 }
 // Read only cache metadata. Never show provider logs or credentials in the TUI.
-export function downloadProgress(home = join(root, 'hindsight')) {
+export function memoryDownloads(home = join(root, 'hindsight')) {
   try {
-    return globSync(join(home, 'models/hub/models--*/blobs/*.incomplete'))
-      .flatMap((path) => {
-        const size = statSync(path, { throwIfNoEntry: false })?.size
-        if (!size) return []
-        const model = basename(dirname(dirname(path)))
-          .split('--')
-          .at(-1)
-        return [model + ' · ' + (size / 1048576).toFixed(1) + ' MiB downloaded']
-      })
-      .join(' · ')
+    return globSync(join(home, 'models/hub/models--*/blobs/*.incomplete')).flatMap((path) => {
+      const size = statSync(path, { throwIfNoEntry: false })?.size
+      if (!size) return []
+      const model = basename(dirname(dirname(path)))
+        .split('--')
+        .at(-1)
+      return [{ model: model || '', size }]
+    })
   } catch {
-    return ''
+    return []
   }
+}
+export function downloadProgress(home?: string) {
+  return memoryDownloads(home)
+    .map(({ model, size }) => model + ' · ' + (size / 1048576).toFixed(1) + ' MiB downloaded')
+    .join(' · ')
 }
 let startup: Promise<LocalService> | undefined
 export function service() {

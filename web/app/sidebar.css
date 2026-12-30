@@ -21,13 +21,13 @@
 
 .session-tree-message {
   flex: none;
-  padding: 16px 14px;
+  padding: var(--space-md) 14px;
   color: var(--text-muted);
   font-size: 12px;
 }
 
 .session-tree-message.is-error {
-  padding: 12px 14px;
+  padding: var(--space-sm) 14px;
   color: var(--danger);
 }
 
@@ -140,7 +140,7 @@
   align-items: center;
   gap: 3px;
   min-width: 0;
-  padding: 0 8px 0 calc(var(--session-tree-inset-left) + 5px);
+  padding: 0 var(--space-xs) 0 calc(var(--session-tree-inset-left) + 5px);
   color: var(--text-muted);
   font-size: 11px;
   text-align: left;
@@ -191,7 +191,7 @@
 .session-tree-session {
   right: var(--session-tree-inset-right);
   left: var(--session-tree-inset-left);
-  padding: 0 4px 0 20px;
+  padding: 0 var(--space-2xs) 0 20px;
   border-radius: var(--control-radius);
   cursor: pointer;
   overflow: hidden;
@@ -598,7 +598,7 @@ a.session-tree-main {
   flex: 1;
   min-width: 0;
   height: var(--row-button);
-  padding: 0 8px;
+  padding: 0 var(--space-xs);
   box-sizing: border-box;
   border: 1px solid var(--accent);
   border-radius: var(--radius-small);
@@ -632,7 +632,7 @@ a.session-tree-main {
   flex: none;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  gap: var(--space-2xs);
   height: 24px;
   padding: 0 10px;
   border-radius: var(--control-radius);
@@ -677,7 +677,7 @@ a.session-tree-main {
   right: var(--session-tree-inset-right);
   left: var(--session-tree-inset-left);
   gap: 2px;
-  padding: 0 4px 0 0;
+  padding: 0 var(--space-2xs) 0 0;
   border-radius: var(--control-radius);
   -webkit-user-select: none;
   user-select: none;
@@ -690,7 +690,7 @@ a.session-tree-main {
 
 /* The project's name field (its menu's Rename…) in place of the header. */
 .session-tree-group.is-renaming {
-  padding-left: 4px;
+  padding-left: var(--space-2xs);
 }
 
 /* Picked up by a long-press, before the finger moves. */
@@ -795,7 +795,7 @@ a.session-tree-main {
   display: flex;
   flex: none;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-xs);
   margin-left: auto;
   color: var(--text-dim);
   font-size: 11px;
@@ -962,7 +962,7 @@ a.session-tree-main {
   align-items: center;
   gap: 3px;
   min-width: 0;
-  padding: 0 4px 0 5px;
+  padding: 0 var(--space-2xs) 0 5px;
   border-radius: var(--control-radius);
   color: var(--text-dim);
   font-size: 12px;
@@ -1071,21 +1071,21 @@ a.session-tree-main {
    of its own and the buttons go together, right-aligned, below it. */
 .sidebar-files-toast-region {
   flex: none;
-  padding: 0 8px;
+  padding: 0 var(--space-xs);
 }
 
 .sidebar-files-toast-region .sidebar-toast {
   flex-wrap: wrap;
   height: auto;
   min-height: 36px;
-  margin-bottom: 8px;
-  padding-block: 4px;
+  margin-bottom: var(--space-xs);
+  padding-block: var(--space-2xs);
 }
 
 .sidebar-files-toast-region .sidebar-toast-message {
   display: -webkit-box;
   flex: 1 1 120px;
-  padding: 4px 0;
+  padding: var(--space-2xs) 0;
   overflow-wrap: anywhere;
   white-space: normal;
   -webkit-box-orient: vertical;
@@ -1146,7 +1146,7 @@ a.session-tree-main {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  padding: 0 12px;
+  padding: 0 var(--space-sm);
   border: 0;
   border-top: 2px solid transparent;
   border-radius: 0;
@@ -1229,7 +1229,7 @@ a.session-tree-main {
   align-self: center;
   min-width: 6ch;
   margin: 0 0 0 7px;
-  padding: 2px 4px;
+  padding: 2px var(--space-2xs);
   border: 0;
   border-radius: var(--control-radius);
   background: transparent;
@@ -1516,7 +1516,7 @@ a.session-tree-main {
 
 .sidebar-search {
   flex: none;
-  padding: 8px 8px 4px;
+  padding: var(--space-xs) var(--space-xs) var(--space-2xs);
 }
 
 .sidebar-search-input {
@@ -1606,7 +1606,7 @@ a.session-tree-main {
 .sidebar-archive-back {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-2xs);
   height: 26px;
   padding: 0 6px;
   border: 0;
@@ -1668,7 +1668,7 @@ a.session-tree-main {
   display: flex;
   flex: none;
   flex-direction: column;
-  padding: 10px 10px 4px;
+  padding: 10px 10px var(--space-2xs);
   border-bottom: 1px solid var(--border);
 }
 
@@ -1698,7 +1698,7 @@ a.session-tree-main {
   display: flex;
   align-items: center;
   gap: 6px;
-  margin-top: 4px;
+  margin-top: var(--space-2xs);
 }
 
 /* The first of the tree's views. A wrapper around the two would be sized

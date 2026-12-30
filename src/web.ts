@@ -1,7 +1,6 @@
 import { gitPanel } from './web-git.js'
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent'
 import { configuration, dir } from './home.js'
-import { save } from './preferences.js'
 import { join } from 'node:path'
 import { workspace } from './pstack.js'
 
@@ -10,6 +9,10 @@ type Input = {
   text: string
   revision: number
   action: string
+  until?: string
+  maxRuns?: number
+  inherit?: boolean
+  memory?: unknown
   cwd?: string
   model?: string
   effort?: string
@@ -56,6 +59,9 @@ export function expose(pi: ExtensionAPI, name: string, run: Operation, isActive?
   })
   pi.on('session_shutdown', () => remove?.())
 }
+export function registeredFeatures(ctx: ExtensionContext) {
+  return Array.from(sessions.get(ctx.sessionManager.getSessionId())?.keys() ?? [])
+}
 export async function dispatch(session: string, name: string, input: Input) {
   const handler = sessions.get(session)?.get(name)
   if (!handler) throw Error('Open an active LMTP session with this extension enabled.')
@@ -81,31 +87,6 @@ export async function resources(cwd: string, trusted?: (target: string) => boole
       factory: async (pi: ExtensionAPI) => {
         enabled.add(pi)
         if (ext.name === 'Settings') expose(pi, 'git', (ctx, input) => gitPanel(ctx.cwd, input))
-        if (ext.name === 'Settings')
-          expose(pi, 'settings', (ctx, input) => {
-            const key = input.action
-            if (key === 'max') {
-              const max = Number(input.text)
-              if (!Number.isSafeInteger(max) || max < 1 || max > 64) throw Error('Invalid agent limit')
-              save(cfg, { subagents: { ...cfg.subagents, max } })
-            } else if (key === 'model')
-              save(cfg, { subagents: { ...cfg.subagents, model: input.text.trim(), effort: 'inherit' } })
-            else if (['gortex', 'askUser', 'pstack', 'loop', 'skillCreator', 'teamKit'].includes(key)) {
-              save(cfg, { [key]: input.text === 'true' })
-            }
-            const { gortex, askUser, pstack, loop, skillCreator, teamKit, subagents } = cfg
-            return {
-              gortex,
-              askUser,
-              pstack,
-              loop,
-              skillCreator,
-              teamKit,
-              max: subagents.max,
-              model: subagents.model,
-              models: ctx.modelRegistry.getAvailable().map((m) => m.provider + '/' + m.id),
-            }
-          })
         return ext.factory(pi)
       },
     })),

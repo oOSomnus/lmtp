@@ -195,7 +195,7 @@
   min-height: 26px;
   min-width: 0;
   margin-left: -34px;
-  padding: 4px 10px 4px 40px;
+  padding: var(--space-2xs) 10px var(--space-2xs) 40px;
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -288,7 +288,7 @@
 }
 
 .empty {
-  padding: 24px 16px;
+  padding: var(--space-lg) var(--space-md);
   color: var(--text-dim);
   font-size: 14px;
   text-align: center;
@@ -297,7 +297,7 @@
 /* The phone panel renders the same list with finger-sized rows. */
 .list[data-touch="true"] .earlier {
   min-height: 44px;
-  padding: 10px 16px;
+  padding: 10px var(--space-md);
   box-sizing: border-box;
   font: inherit;
   font-size: 13px;
@@ -332,7 +332,7 @@
   min-height: 56px;
   max-height: none;
   box-sizing: border-box;
-  padding: 10px 16px 10px 56px;
+  padding: 10px var(--space-md) 10px 56px;
   line-height: 20px;
 }
 
@@ -382,7 +382,7 @@
 .label {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-2xs);
   min-width: 0;
   padding: 0 10px 6px 6px;
   color: var(--accent);
@@ -397,7 +397,7 @@
 }
 
 .list[data-touch="true"] .label {
-  padding: 0 16px 8px 22px;
+  padding: 0 var(--space-md) var(--space-xs) 22px;
   font-size: 12px;
   line-height: 18px;
 }

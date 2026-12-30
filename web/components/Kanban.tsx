@@ -1,4 +1,6 @@
 'use client'
+import { SystemUsageBar, ProgressBar, TimelineBar, UsageMeter, type SystemUsage } from './ProgressBar'
+import { TaskDetails } from './LmtpForms'
 import { projectLabels } from '@/lib/project-label'
 import { createdAt, jobGroups } from '@/lib/job-groups'
 import { hitRate } from '@/lib/usage-display'
@@ -36,7 +38,7 @@ type BoardData = Data & {
   id?: string
   thread?: Mail[]
   homeDir?: string
-  system?: { cpu?: number; total: number; available: number; swap?: number }
+  system?: SystemUsage
   metrics?: {
     inputTokens?: number
     tokens: number
@@ -70,7 +72,6 @@ export function Kanban({
   projects: string[]
   aliases?: ReadonlyMap<string, string>
   homeDir?: string
-  system?: { cpu?: number; total: number; available: number; swap?: number }
   linked?: boolean
   refresh: () => void
   t: T
@@ -237,7 +238,6 @@ export function Kanban({
   )
   const current = resolvedFor === target ? targets[0] : undefined
   const system = data?.system
-  const gib = (bytes: number) => (bytes / 2 ** 30).toFixed(1)
   const job = data?.jobs.find((j) => j.id === id)
   const filters = data && (
     <div className="lm-row lm-filters">
@@ -316,13 +316,13 @@ export function Kanban({
             navigate(j.id)
           }}
         >
-          <small title={j.cwd}>
+          <small title={j.cwd} dir="ltr">
             {label(j.cwd)} / {shortBranch(j.branch)}
           </small>
           <strong>{j.prompt}</strong>
-          <small>
+          <small className="lm-meta">
             {data?.mail.some((m) => m.job === j.id && m.unread) ? t('lmtp.Inbox') + ' / ' : ''}
-            {j.status} / {new Date(createdAt(j)).toLocaleString()}{' '}
+            <span>{j.status}</span> <time dateTime={new Date(createdAt(j)).toISOString()}>{new Date(createdAt(j)).toLocaleString(undefined,{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'})}</time>{' '}
             {j.running && duration(Date.now() - (j.started || j.updated))}
           </small>
         </button>
@@ -361,30 +361,12 @@ export function Kanban({
           {error} <button onClick={() => run()}>{t('lmtp.Retry')}</button>
         </p>
       )}
-      {system && (
-        <small className="lm-row">
-          {t('lmtp.System')}
-          <span>CPU {system.cpu == null ? '…' : system.cpu + '%'}</span>
-          <span>
-            RAM {gib(system.total - system.available)} / {gib(system.total)} GiB
-          </span>
-          <meter
-            aria-label="RAM"
-            min={0}
-            max={system.total}
-            low={system.total * 0.7}
-            high={system.total * 0.85}
-            optimum={0}
-            value={system.total - system.available}
-          />
-          {system.swap != null && <span>Swap {gib(system.swap)} GiB</span>}
-        </small>
-      )}
-      <fieldset disabled={busy}>
-        <div className="lm-row">
+      <fieldset className="lm-board-shell" disabled={busy}>
+        <div className="lm-row lm-tabs lm-views">
           {['board', 'list', 'inbox', 'archive'].map((v, i) => (
             <button
               key={v}
+              className="lm-view"
               aria-pressed={!id && mode === v}
               onClick={() => {
                 navigate('')
@@ -415,11 +397,29 @@ export function Kanban({
               {t('agentSwitcher.openInMainChat')}
             </a>
           )}
-          <small>
+          <small className="lm-total">
             {data?.jobs.filter((j) => j.running).length || 0} {t('lmtp.Running')} /{' '}
             {(data?.jobs.length || 0) - archiveCount} {t('lmtp.Tasks')}
           </small>
         </div>
+            {navHost ? (
+              createPortal(
+                <fieldset disabled={busy} className="workspace-filters">
+                  {filters}
+                </fieldset>,
+                navHost,
+              )
+            ) : !id && (
+              <details className="workspace-filter-menu">
+                <summary>
+                  {t('lmtp.FilterJobs')}
+                  {status || branch || filter || query || unread
+                    ? ' (' + [status, branch, filter, query, unread].filter(Boolean).length + ')'
+                    : ''}
+                </summary>
+                {filters}
+              </details>
+            )}
         {!data ? (
           t('lmtp.Loading')
         ) : id ? (
@@ -460,9 +460,7 @@ export function Kanban({
                   <button type="button" onClick={() => (folder ? browse(undefined) : directory(target))}>
                     {t('lmtp.Browse')}
                   </button>
-                  <small>
-                    {current ? shortBranch(current.branch) : targetError ? '—' : t('lmtp.Loading')}
-                  </small>
+
                   <select
                     name="model"
                     aria-label={t('lmtp.Defaultagentmodel')}
@@ -484,7 +482,7 @@ export function Kanban({
                     onChange={(e) => setEffort(e.target.value)}
                   >
                     <option value="">
-                      {t('lmtp.Effort')} · {supportsEffort ? t('lmtp.ModelDefault') : 'off'}
+                      {t('lmtp.Effort')} ({supportsEffort ? t('lmtp.ModelDefault') : 'off'})
                     </option>
                     {levels.map((level) => (
                       <option key={level} value={level}>
@@ -530,33 +528,13 @@ export function Kanban({
                 )}
               </>
             )}
-            {navHost ? (
-              createPortal(
-                <fieldset disabled={busy} className="workspace-filters">
-                  {filters}
-                </fieldset>,
-                navHost,
-              )
-            ) : (
-              <details className="workspace-filter-menu">
-                <summary>
-                  {t('lmtp.FilterJobs')}
-                  {status || branch || filter || query || unread
-                    ? ' (' + [status, branch, filter, query, unread].filter(Boolean).length + ')'
-                    : ''}
-                </summary>
-                {filters}
-              </details>
-            )}
             {mode === 'board' ? (
               <div className="lm-board">
                 {groups.map((g, i) => {
                   const rows = jobs.filter((j) => g.includes(j.status))
                   return (
-                    <section key={i}>
-                      <b>
-                        {labels[i]} / {rows.length}
-                      </b>
+                    <section key={i} data-empty={!rows.length || undefined}>
+                      <h3>{labels[i]} <span>{rows.length}</span></h3>
                       {grouped(rows, 'board-' + i)}
                     </section>
                   )
@@ -584,10 +562,12 @@ export function Kanban({
                   </button>
                 ))
             )}
-            {!jobs.length && <small>{t('lmtp.NoResults')}</small>}
+            {mode === 'inbox' && !data.mail.some(m=>jobs.some(j=>j.id===m.job)) && <p className="lm-empty">{t('lmtp.EmptyFeed')}</p>}
+            {mode === 'board' && !jobs.length && <p className="lm-empty">{t('lmtp.NoResults')}</p>}
           </>
         )}
       </fieldset>
+      {system && <SystemUsageBar label={t('lmtp.System')} system={system} />}
     </>
   )
 }
@@ -624,7 +604,7 @@ function JobGroup({
           }
         }}
       >
-        {open ? '▾' : '▸'} {title} · {rows.length}
+        {open ? '▾' : '▸'} {title} ({rows.length})
       </button>
       {open && rows.map(card)}
     </div>
@@ -690,7 +670,7 @@ function RunView({
     done = tasks.filter((a) => a.status === 'completed').length
   const usage = data.metrics?.tokens || 0
   const cost = data.metrics?.cost || 0
-  const context = events.findLast((e) => e.kind === 'assistant' && e.agent === 'Operator' && e.tokens)
+  const context = events.findLast((e) => e.kind === 'assistant' && e.agent === 'Operator' && e.tokens != null && e.context)
   const start = Math.min(...agents.map((a) => a.started ?? Infinity))
   const span = Math.max(1, ...agents.map((a) => (a.ended || Date.now()) - start))
   const checks = data.metrics?.checks
@@ -734,11 +714,11 @@ function RunView({
         </button>
         <small>
           <span title={j.cwd}>{projectLabel}</span> / {shortBranch(j.branch)} / {j.model}
-          {j.effort && ' · ' + j.effort} / {t('lmtp.Round')} {j.run || 0}
+          {j.effort && ' / ' + j.effort} / {t('lmtp.Round')} {j.run || 0}
         </small>
       </div>
       <h2>{j.prompt}</h2>
-      <div className="lm-row">
+      <div className="lm-row lm-tabs">
         {titles.map((title, i) => (
           <button
             key={title}
@@ -814,7 +794,7 @@ function RunView({
                       {a.id} / {a.model} / {a.task_id} / {a.isolation}
                     </small>
                     <p>{a.prompt}</p>
-                    <pre>{a.output}</pre>
+                    <p className="lm-prose">{a.output}</p>
                   </article>
                 ))
               : view === 3
@@ -826,7 +806,7 @@ function RunView({
                       <small>
                         {a.status} / {a.owner} ← {a.depends.join(', ')}
                       </small>
-                      <pre>{a.progress || a.result}</pre>
+                      <TaskDetails task={a} t={t} />
                     </article>
                   ))
                 : feed
@@ -857,7 +837,7 @@ function RunView({
                             <pre>{e.body}</pre>
                           </details>
                         ) : (
-                          <pre>{e.body}</pre>
+                          <p className="lm-prose">{e.body}</p>
                         )}
                       </div>
                     ))}
@@ -898,7 +878,7 @@ function RunView({
           {context?.context && (
             <small>
               Operator / {Math.round((100 * (context.tokens || 0)) / context.context)}%{' '}
-              <progress max={context.context} value={context.tokens} />
+              <UsageMeter label={t("session.context")} max={context.context} value={context.tokens} />
             </small>
           )}
           {checks && checks.passed + checks.failed > 0 && (
@@ -941,14 +921,7 @@ function RunView({
               <span style={{ width: '100%' }}>
                 ↳ {a.role} / {a.status} {a.started && duration((a.ended || Date.now()) - a.started)}
                 {a.started && (
-                  <span className="lm-bar">
-                    <i
-                      style={{
-                        marginLeft: ((a.started - start) * 100) / span + '%',
-                        width: Math.min(100, (((a.ended || Date.now()) - a.started) * 100) / span) + '%',
-                      }}
-                    />
-                  </span>
+                  <TimelineBar start={a.started - start} duration={(a.ended || Date.now()) - a.started} span={span}/>
                 )}
               </span>
             </button>
@@ -956,7 +929,7 @@ function RunView({
           <b>
             {t('lmtp.Tasks')} / {done}/{tasks.length}
           </b>
-          {!!tasks.length && <progress value={done} max={tasks.length} />}
+          {!!tasks.length && <ProgressBar label={t("lmtp.Tasks")} value={done} max={tasks.length} />}
           {tasks.map((a) => (
             <div key={a.id}>
               {a.status === 'completed' ? '✓' : a.status === 'running' ? '◉' : '○'} {a.title}

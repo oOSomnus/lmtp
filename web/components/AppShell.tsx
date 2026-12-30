@@ -2,6 +2,7 @@
 import { projectLabels } from "@/lib/project-label";
 import { cacheRate } from "@/lib/usage-display";
 import { Lmtp } from "./Lmtp";
+import type { LmtpPanelRequest, LmtpPanelTab } from "@/lib/lmtp-command";
 
 import type { MessageKey } from "@/lib/i18n/types";
 import { useState, useCallback, useRef, useEffect, useLayoutEffect, useMemo, useSyncExternalStore, type RefObject } from "react";
@@ -308,6 +309,7 @@ export function AppShell() {
   }, []);
   const [explorerRefreshKey, setExplorerRefreshKey] = useState(0);
   const [settingsSection, setSettingsSection] = useState<SettingsSection | null>(null);
+  const [lmtpRequest, setLmtpRequest] = useState<LmtpPanelRequest | null>(null);
   const [settingsModelsTarget, setSettingsModelsTarget] = useState<ModelsSettingsTarget | null>(null);
   // The plain Settings button opens a phone's Settings on its list of sections; shortcuts open theirs.
   const [settingsOpenAtHome, setSettingsOpenAtHome] = useState(false);
@@ -585,6 +587,9 @@ export function AppShell() {
     setSettingsModelsTarget(section === "models" ? modelsTarget ?? null : null);
     setSettingsSection(section);
   }, [isMobile]);
+  const openLmtpPanel = useCallback((tab: LmtpPanelTab, group?: string) => {
+    setLmtpRequest((previous) => ({ seq: (previous?.seq ?? 0) + 1, tab, group }));
+  }, []);
 
   const handleSidebarToggle = useCallback(() => {
     if (isMobile) {
@@ -2809,6 +2814,8 @@ export function AppShell() {
         key={selectedSessionId ?? newSessionDraftKey}
         session={selectedSessionId}
         cwd={chatCwd}
+        request={lmtpRequest}
+        onRequestHandled={() => setLmtpRequest(null)}
       />
       {/* Center: chat */}
       <div inert={rightPanelFullWidth} style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden", minWidth: 0 }}>
@@ -3253,6 +3260,7 @@ export function AppShell() {
               onLongLivedUiFeed={setLongLivedUiFeed}
               onSessionStatsPanelOpen={openSessionStatsPanel}
               onOpenSettings={openSettingsSection}
+              onOpenLmtp={openLmtpPanel}
               onOpenFile={handleOpenLinkedFile}
               onFilesUploaded={handleExplorerRefresh}
               onOpenSubagent={handleOpenSubagentTab}

@@ -38,7 +38,7 @@
   flex-shrink: 0;
   height: calc(var(--top-bar-height) + env(safe-area-inset-top));
   padding-top: env(safe-area-inset-top);
-  padding-left: 16px;
+  padding-left: var(--space-md);
   background: var(--bg-panel);
   border-bottom: 1px solid var(--border);
 }
@@ -80,6 +80,6 @@
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding-bottom: max(12px, env(safe-area-inset-bottom));
+  padding-bottom: max(var(--space-sm), env(safe-area-inset-bottom));
   background: var(--bg);
 }

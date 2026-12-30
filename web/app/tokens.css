@@ -1,0 +1,29 @@
+/* Hallmark · shape: app screen · genre: modern-minimal · theme: custom · redesign: full
+ * nav: workspace sidebar · signature: project board and activity timeline · states: empty, loading, error, ready
+ * axes: neutral/system/blue · posture: restrained · v2.0.0 */
+/* Hallmark · dropped order(e.target.value), action: key, select(e.target.checked, setPassword(event.target.value), batch: sel, action: 'details', action: 'document', action: 'inventory', run({ text }), visible.map((r), select([]) · old inline memory and login handlers were replaced by the structured MemoryPanel and login form controls */
+/* Hallmark · pre-emit critique: P4 H4 E4 S5 R4 V3 · weakest: V, replace nested task frames with distinct board lanes and a fixed resource strip. */
+:root {
+  --space-2xs: 4px;
+  --space-xs: 8px;
+  --space-sm: 12px;
+  --space-md: 16px;
+  --space-lg: 24px;
+  --dur-micro: 120ms;
+  --dur-short: 160ms;
+  --font-noto-mono: 'Geist Mono', 'SFMono-Regular', Consolas, monospace;
+  --radius-small: 4px;
+  --control-radius: 5px;
+  --radius-card: 6px;
+  --radius-panel: 8px;
+  --radius-dialog: 10px;
+  --control-height: 34px;
+  --control-edge: color-mix(in srgb, var(--text-muted) 74%, var(--bg));
+  --track: color-mix(in srgb, var(--text) 13%, var(--bg-panel));
+  --workspace-gap: var(--space-sm);
+  --scrim: rgb(0 0 0 / 40%);
+  --measure: 960px;
+}
+@media (max-width: 640px), (pointer: coarse) {
+  :root { --control-height: 44px; }
+}
