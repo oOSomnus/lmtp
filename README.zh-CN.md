@@ -35,6 +35,8 @@ ln -s "$PWD/dist/src/cli.js" "$HOME/.local/bin/lmtp"
 
 构建后，在可信项目中运行 `lmtp web`。从源码运行时使用 `node dist/src/cli.js web`。浏览器自动打开后，输入终端显示的本次启动密码。服务仅监听本机，默认端口为 30141。
 
+同一 LMTP_HOME 下，每个端口只允许一个 Web 实例。重复启动时请使用提示中的地址和原终端的密码。按 Ctrl+C 退出服务。若误按 Ctrl+Z，在原终端运行 `jobs -l`，用 `fg %1` 恢复对应作业（将 1 换成实际作业号）。需要并行运行时可指定 `--port 30142`。
+
 ```sh
 lmtp web --project /path/to/project --port 30141 --no-open
 ```

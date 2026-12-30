@@ -2,7 +2,7 @@
 
 English · [简体中文](kanban.zh-CN.md) · [lmtp](../README.md)
 
-Open `/poteto-kanban` in the terminal or select Kanban in the browser.
+Open `/poteto-kanban` in the terminal or select **Task mail** in the browser.
 
 Keep [pstack](settings.md#pstack) enabled. The first task may download it. Delegating to workers is optional. Each request uses a separate operator session with the selected model, configured skills, compression and optional branch memory. Up to three operators share the board's worker limit per repository.
 
@@ -10,11 +10,13 @@ Background work can edit files, run commands and incur model charges. Cancellati
 
 ## Send a request
 
-The board lists registered projects together. Press `Ctrl+P` to search projects, select a worktree or enter an absolute path, and `Ctrl+O` to select the operator model. On the web, use the project picker or directory browser beside the request. Check the path and branch before submitting. The original chat stays in its own project. Press `/` in the list to filter.
+The board lists registered projects together. Press `Ctrl+P` to search projects, select a worktree or enter an absolute path, and `Ctrl+O` to select the operator model. On the web, select **Compose**, choose the model, reasoning effort and project, then write your message. The title uses the first sentence of the first nonblank line, shortened to 60 Unicode code points including the ellipsis. The agent receives the full message. Check the path and branch before submitting. The original chat stays in its own project. Press `/` in the list to filter.
 
 In **Send**, paste a request, use Enter for new lines and Ctrl+S to send. Esc focuses the sent list. Use ↑↓ and Enter for details, `n` to compose, `r` to add instructions, `c` to cancel or `t` to retry a failed or cancelled request.
 
 ## Track progress
+
+The web workspace opens in **Inbox** with one thread per task that has received mail. Until the first incoming message, find your request in **Sent** or **Board**. The badge counts unread messages. **Sent** sorts threads by your latest outgoing message. **Progress** shows your original request, public operator reports and correspondence. Each snapshot includes up to 50 reports. Load older reports at the top of the thread. The browser remembers your last tab per task for the current session. Select **Reply** to continue the thread or **Timeline** to inspect tool calls and worker messages. **Board** stacks the status groups vertically.
 
 Submission opens a task conversation. Reopen its `[Kanban]` entry from the session list or `/resume`. Keys `1`–`6` switch between conversation, timeline, agents, tasks, file edits and checks. Use `PgUp` for earlier activity and `f` to toggle following. History includes public messages and tool summaries. Changes show recorded editing tools, and checks are inferred from test and build commands. The web Git panel shows workspace diffs that may include unrelated changes.
 

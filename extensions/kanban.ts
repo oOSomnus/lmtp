@@ -142,6 +142,7 @@ export function kanban(
           projects: b.projects(),
           targets: targets(cwd || ctx.cwd).map((path) => ({ path, branch: branchAt(path) })),
         }
+      if (action === 'reports') return b.board(id).reports(id, before)
       if (action === 'events') return b.board(id).trace(id, after, before, limit)
       const available = [...ctx.modelRegistry.getAvailable()]
       // A session model may be resolved outside the registry's available list.
@@ -203,7 +204,9 @@ export function kanban(
             running: !!owner,
           })),
         mail: b.mail(),
+        sent: b.sentPreviews(),
         events: id ? b.board(id).events(id) : [],
+        reports: id ? b.board(id).reports(id) : [],
         trace: id ? b.board(id).trace(id) : [],
         branch: branchAt(ctx.cwd),
       }

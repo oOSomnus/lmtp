@@ -131,6 +131,9 @@ export class Boards {
       ? this.board(id).mail(id)
       : [...this.boards.values()].flatMap((b) => b.mail()).sort((a, b) => (b.time || 0) - (a.time || 0))
   }
+  sentPreviews() {
+    return [...this.boards.values()].flatMap((board) => board.sentPreviews())
+  }
   unread() {
     return [...this.boards.values()].reduce((n, b) => n + b.unread(), 0)
   }

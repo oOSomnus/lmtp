@@ -373,7 +373,7 @@ h2 {
 }
 .lm-board {
   display: grid;
-  grid-template-columns: repeat(5, minmax(184px, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-sm);
   overflow: auto;
 }
@@ -383,7 +383,7 @@ h2 {
   border-radius: var(--radius-panel);
   box-shadow: var(--well);
   background: var(--bg-panel);
-  min-height: 280px;
+  min-height: 0;
   padding: var(--space-sm);
 }
 .lm .lm-card {
@@ -454,7 +454,7 @@ h2 {
 }
 .lm-board section {
   color: var(--text);
-  border-top: 3px solid var(--lane);
+  border-inline-start: 3px solid var(--lane);
   --lane: var(--pending);
 }
 .lm-board section:nth-child(2) {
@@ -469,21 +469,13 @@ h2 {
 .lm-board section:nth-child(5) {
   --lane: var(--stopped);
 }
-.lm .lm-board .lm-card {
-  color: var(--text);
-  background: var(--bg);
-  padding: var(--space-sm);
-}
-.lm .lm-board .lm-card:hover {
-  border-color: var(--lane);
-}
 .lm-run {
   display: grid;
   gap: var(--space-sm);
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.lm-run h2 {
+.lm-run > h2 {
   font-size: 18px;
   line-height: 1.45;
   white-space: pre-wrap;
@@ -575,7 +567,7 @@ h2 {
   grid-template-rows: auto auto auto minmax(0, 1fr);
   grid-template-columns: minmax(0, 1fr);
 }
-.lm-run h2 {
+.lm-run > h2 {
   font-size: 18px;
   font-weight: 600;
   max-height: 9dvh;
@@ -635,7 +627,7 @@ h2 {
   .lm nav {
     padding-inline: var(--space-sm);
   }
-  .lm-run h2 {
+  .lm-run > h2 {
     font-size: 14px;
   }
   .lm-run {
@@ -644,12 +636,6 @@ h2 {
   .lm-split > div > form textarea {
     flex-basis: 155px;
     min-width: 120px;
-  }
-  .lm-board {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .lm-board section {
-    min-height: 0;
   }
   .lm .lm-compose > .lm-row {
     width: 100%;
@@ -814,9 +800,7 @@ h2 {
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
-.lm-board section[data-empty] {
-  border-top-width: 2px;
-}
+.lm-board section[data-empty] h3 { margin: 0; }
 .lm-board section[data-empty] > :not(h3) {
   display: none;
 }
@@ -1367,4 +1351,180 @@ h2 {
   .native-switch input[type='checkbox']:checked {
     background: Highlight;
   }
+}
+
+/* Threads use the same compact layout in the reading pane and on small screens. */
+.lm-mailbox, .lm-day {
+  container-type: inline-size;
+  min-width: 0;
+}
+.lm .lm-thread {
+  margin: 0;
+  border-bottom: 1px solid var(--border);
+}
+.lm .lm-thread > .lm-card {
+  grid-template-columns: minmax(110px, 19%) minmax(0, 1fr) auto auto;
+  grid-template-areas: "sender subject state date" "sender preview state date";
+  gap: 3px 16px;
+  padding: 12px 44px 12px 12px;
+  height: auto;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.lm .lm-thread > .lm-card:hover { background: var(--bg-hover); }
+.lm .lm-thread > .lm-card[aria-current] {
+  background: var(--bg-selected);
+  box-shadow: inset 3px 0 var(--accent);
+}
+.lm-thread .lm-card > * {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+.lm-thread .lm-card strong {
+  display: block;
+  grid-area: subject;
+  font-size: 15px;
+  color: var(--text);
+}
+.lm-sender { grid-area: sender; }
+.lm-preview { grid-area: preview; }
+.lm-state { grid-area: state; }
+.lm-thread time { grid-area: date; font-variant-numeric: tabular-nums; }
+.lm-thread[data-unread] :is(strong, .lm-sender) { font-weight: 700; color: var(--text); }
+.lm-thread .lm-state[data-running] { color: var(--accent); }
+.lm-sender i {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-inline-end: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+@container (max-width: 640px) {
+  .lm .lm-thread > .lm-card {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "sender date" "subject subject" "preview preview" "state state";
+    column-gap: 6px;
+  }
+}
+.lm-split aside > * { flex-shrink: 0; min-width: 0; overflow-wrap: anywhere; }
+.lm .lm-agent-row {
+  height: auto;
+  text-align: start;
+  white-space: normal;
+  line-height: 1.5;
+  padding: 8px 10px;
+}
+.lm-agent-row > span { width: 100%; min-width: 0; }
+.lm-agent-row time { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.lm-agent-row .lm-track { margin-top: 5px; }
+
+.lm-folders {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 6px;
+}
+.lm-folders button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-weight: 500;
+  border: none;
+  background: transparent;
+  color: var(--text);
+}
+.lm-folders button span { margin-inline-start: auto; font-variant-numeric: tabular-nums; }
+.lm-folders button.lm-new-job {
+  justify-content: center;
+  background: var(--accent);
+  color: var(--accent-contrast);
+  font-weight: 600;
+  padding: 9px 16px;
+}
+.workspace-nav .lm-folders .lm-new-job { margin-bottom: 8px; }
+.lm-folders button.lm-new-job:hover { background: var(--accent-hover); }
+.lm-mail-heading, .lm-write-title, .lm .lm-address, .lm-envelope {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.lm-mail-heading {
+  padding: 4px 8px 14px;
+  border-bottom: 1px solid var(--border);
+}
+.lm-mail-heading h2 { font-size: 21px; font-weight: 600; margin: 0; }
+.lm-write {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--bg);
+}
+.lm-write-title {
+  background: var(--bg-panel);
+  padding: 8px 16px;
+  border-radius: var(--radius-panel) var(--radius-panel) 0 0;
+  justify-content: space-between;
+  flex-wrap: nowrap;
+}
+.lm-write-title b { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.lm-write-title button { border: 0; background: transparent; font-size: 20px; }
+.lm .lm-address {
+  margin: 0 18px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--border);
+  min-width: 0;
+}
+.lm-address > span { width: 5em; color: var(--text-muted); font-size: 14px; }
+.lm .lm-address select { max-width: 100%; min-width: 0; text-overflow: ellipsis; }
+.lm-address article { width: 100%; }
+.lm .lm-write textarea {
+  border: none;
+  border-radius: 0;
+  font: inherit;
+  color: var(--text);
+  display: block;
+  padding: 18px;
+  line-height: 1.7;
+  width: 100%;
+  resize: vertical;
+}
+.lm-board-shell > .lm-write textarea { min-height: 35dvh; }
+.lm-write > .lm-row { border-top: 1px solid var(--border); padding: 12px 18px; }
+.lm-write .lm-primary { min-width: 104px; }
+.lm-split > div > form.lm-write { padding: 0; }
+.lm .lm-reply { align-self: start; flex: none; padding: 7px 20px; }
+.lm-feed[data-mail] .lm-event {
+  margin: 0;
+  padding: 16px 6px;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+}
+.lm-envelope {
+  gap: 5px 12px;
+  margin-bottom: 10px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+.lm-envelope b { color: var(--text); font-size: 15px; }
+.lm-envelope time { margin-inline-start: auto; font-size: 12px; }
+.lm-envelope em { font-style: normal; color: var(--accent); }
+.lm-feed[data-mail] .lm-prose { line-height: 1.75; }
+@container lm (max-width: 600px) {
+  .lm-folders button { padding: 6px; gap: 4px; font-size: 13px; }
+  .lm-folders .lm-view svg { display: none; }
+  .lm .lm-address { margin-inline: 12px; gap: 6px; }
+  .lm-address > span { width: 4em; }
+  .lm-address select[name="model"] { flex: 1; }
 }

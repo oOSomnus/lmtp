@@ -127,6 +127,17 @@ export class Board {
       .all(...(id ? [id] : []))
       .map((r) => ({ ...JSON.parse(String(r.data)), id: r.id, job: r.job, unread: r.unread }))
   }
+  sentPreviews() {
+    return this.db
+      .prepare(
+        `SELECT job, json_extract(data,'$.time') AS time, substr(json_extract(data,'$.body'),1,240) AS body
+         FROM messages WHERE id IN (
+           SELECT max(id) FROM messages WHERE json_extract(data,'$.kind')='Reply' GROUP BY job
+         )`,
+      )
+      .all()
+      .map((row) => ({ job: String(row.job), time: Number(row.time), body: String(row.body) }))
+  }
   unread() {
     return Number(
       this.db
@@ -144,6 +155,23 @@ export class Board {
       .prepare('SELECT body FROM events WHERE job=? ORDER BY id DESC LIMIT 100')
       .all(id)
       .map((r) => String(r.body))
+  }
+  reports(id: string, before = Number.MAX_SAFE_INTEGER) {
+    return this.db
+      .prepare(
+        `SELECT id,time,body,meta FROM events WHERE job=? AND id<? AND trim(body, char(9,10,13,32))!=''
+         AND json_extract(meta,'$.kind')='assistant' AND json_extract(meta,'$.agent')='Operator'
+         AND NOT coalesce(json_extract(meta,'$.failed'),0) ORDER BY id DESC LIMIT 50`,
+      )
+      .all(id, before)
+      .reverse()
+      .map((r) => ({
+        id: Number(r.id),
+        time: Number(r.time),
+        body: sanitize(String(r.body)).trim(),
+        ...JSON.parse(String(r.meta)),
+      }))
+      .filter((row) => row.body)
   }
   trace(id: string, after = 0, before = Number.MAX_SAFE_INTEGER, limit = 100) {
     const asc = after > 0

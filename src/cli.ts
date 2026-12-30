@@ -12,7 +12,9 @@ isolate()
 configureNetwork()
 const cfg = configuration()
 let args = process.argv.slice(2)
-const web = args[0] === 'web' ? (await import('./web-cli.js')).webArgs(args.slice(1)) : undefined
+const webCli = args[0] === 'web' ? await import('./web-cli.js') : undefined
+const web = webCli?.webArgs(args.slice(1))
+if (webCli && web && !webCli.guardWeb(Number(web.port))) process.exit(1)
 if (args[0] === 'update' || args[0] === 'self-update') {
   const { updatePi, updateTarget } = await import('./update.js')
   try {
@@ -102,7 +104,7 @@ if (
   console.error = routeBiliDiagnostics(join(dir('bili'), 'diagnostics.log'), report)
 }
 try {
-  if (web) await (await import('./web-cli.js')).launch(web)
+  if (webCli && web) await webCli.launch(web)
   else await main(command ? args : [...flags, ...args], { extensionFactories: factories })
 } finally {
   console.error = report

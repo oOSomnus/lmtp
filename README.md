@@ -35,6 +35,8 @@ ln -s "$PWD/dist/src/cli.js" "$HOME/.local/bin/lmtp"
 
 After building, run `lmtp web` from a trusted project or `node dist/src/cli.js web` from this checkout. Enter the per-launch password printed in the terminal when the browser opens. The server listens on loopback port 30141 by default.
 
+Only one web launcher per port can run under the same LMTP_HOME. Reuse the displayed URL and the password from the original terminal. Press Ctrl+C to stop. If Ctrl+Z suspended the job, run `jobs -l` in the original shell and resume with `fg %1` (replace 1 with the job number). Use `--port 30142` for a separate instance.
+
 ```sh
 lmtp web --project /path/to/project --port 30141 --no-open
 ```

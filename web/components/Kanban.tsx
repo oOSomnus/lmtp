@@ -1,5 +1,6 @@
 'use client'
 import { SystemUsageBar, ProgressBar, TimelineBar, UsageMeter, type SystemUsage } from './ProgressBar'
+import { MarkdownBody } from './MarkdownBody'
 import { TaskDetails } from './LmtpForms'
 import { projectLabels } from '@/lib/project-label'
 import { createdAt, jobGroups } from '@/lib/job-groups'
@@ -9,7 +10,6 @@ import { sessionDeepLink } from '@/lib/session-links'
 import { useState, useCallback, useEffect, useRef } from 'react'
 import {
   RuntimePanel,
-  Compose,
   Questions,
   post,
   duration,
@@ -37,6 +37,7 @@ type EventRow = {
 type BoardData = Data & {
   id?: string
   thread?: Mail[]
+  sent?: Pick<Mail, 'job' | 'time' | 'body'>[]
   homeDir?: string
   system?: SystemUsage
   metrics?: {
@@ -46,6 +47,7 @@ type BoardData = Data & {
     cached?: number
     checks?: { passed: number; failed: number }
   }
+  reports?: EventRow[]
   trace: EventRow[]
   current?: string
   models: string[]
@@ -55,6 +57,71 @@ type BoardData = Data & {
 type Target = { path: string; branch: string }
 const shortBranch = (b: string) => b.replace(/^refs\/heads\//, '') || '—'
 const clock = (time: number) => new Date(time).toLocaleTimeString()
+function mailTitle(prompt: string) {
+  const firstLine = prompt.trim().split(/\r?\n/, 1)[0]
+  const sentence = firstLine.split(/(?<=[。！？])|(?<=[.!?])\s/, 1)[0]
+  const chars = Array.from(sentence)
+  return chars.length > 60 ? chars.slice(0, 59).join('') + '…' : sentence
+}
+
+function MailEditor({
+  draft,
+  send,
+  close,
+  t,
+  children,
+  replyTo,
+  disabled,
+}: {
+  draft: string
+  send: (text: string, fields: Input) => Promise<boolean>
+  close: () => void
+  t: T
+  children?: React.ReactNode
+  replyTo?: string
+  disabled?: boolean
+}) {
+  const key = 'kb:' + draft
+  return (
+    <form
+      className="lm-write"
+      onSubmit={async (event) => {
+        event.preventDefault()
+        const { message, ...fields } = Object.fromEntries(new FormData(event.currentTarget))
+        const body = String(message).trim()
+        if (!body || disabled) return
+        if (await send(body, fields)) {
+          sessionStorage.removeItem(key)
+          close()
+        }
+      }}
+    >
+      <div className="lm-write-title">
+        <b>{replyTo ? '↩ ' + t('lmtp.MailReply') + ' · ' + replyTo : t('lmtp.Write')}</b>
+        <button type="button" aria-label={t('lmtp.Close')} onClick={close}>
+          ×
+        </button>
+      </div>
+      {children}
+      <textarea
+        name="message"
+        required
+        rows={replyTo ? 4 : 12}
+        autoFocus={!!replyTo}
+        aria-label={t('lmtp.Body')}
+        placeholder={t('lmtp.Body')}
+        defaultValue={sessionStorage.getItem(key) ?? ''}
+        onChange={(e) => sessionStorage.setItem(key, e.target.value)}
+      />
+      <div className="lm-row">
+        <button className="lm-primary" disabled={disabled}>
+          {t('lmtp.Send')}　➤
+        </button>
+      </div>
+    </form>
+  )
+}
+
 export function Kanban({
   navHost,
   session,
@@ -86,7 +153,8 @@ export function Kanban({
   const supportsEffort = levels.some((level) => level !== 'off')
   const [unread, unreadOnly] = useState(false)
   const [status, chooseStatus] = useState('')
-  const [mode, change] = useState('board'),
+  const [composing, compose] = useState(false)
+  const [mode, change] = useState('inbox'),
     [filter, select] = useState(''),
     [query, search] = useState(''),
     [branch, byBranch] = useState('')
@@ -133,6 +201,9 @@ export function Kanban({
         set(result)
         if (!poll) fail('')
         if (input.action === 'send' && result.id) {
+          compose(false)
+          change('sent')
+          unreadOnly(false)
           navigate(result.id)
           refresh()
         } else if (initial.current) {
@@ -214,14 +285,30 @@ export function Kanban({
   ]
   const archived = mode === 'archive'
   const archiveCount = data?.jobs.filter((j) => j.archivedAt).length ?? 0
+  const sent = new Map(data?.sent?.map((mail) => [mail.job, mail]))
+  const latestMail = new Map<string, Mail>()
+  const unreadJobs = new Set<string>()
+  for (const mail of data?.mail ?? []) {
+    if (!latestMail.has(mail.job)) latestMail.set(mail.job, mail)
+    if (mail.unread) unreadJobs.add(mail.job)
+  }
   const jobs = (data?.jobs || []).filter(
     (j) =>
       Boolean(j.archivedAt) === archived &&
       (!status || j.status === status) &&
-      (!unread || data?.mail.some((m) => m.job === j.id && m.unread)) &&
+      (mode !== 'inbox' || latestMail.has(j.id)) &&
+      (!unread || unreadJobs.has(j.id)) &&
       (!filter || j.cwd === filter) &&
       (!branch || j.branch === branch) &&
-      [j.cwd, aliases?.get(j.cwd), j.status, j.branch, j.prompt]
+      [
+        j.cwd,
+        aliases?.get(j.cwd),
+        j.status,
+        j.branch,
+        j.prompt,
+        latestMail.get(j.id)?.body,
+        sent.get(j.id)?.body,
+      ]
         .join(' ')
         .toLowerCase()
         .includes(query.toLowerCase()),
@@ -249,7 +336,7 @@ export function Kanban({
       </select>
       {!archived && (
         <button aria-pressed={unread} onClick={() => unreadOnly(!unread)}>
-          {t('lmtp.Inbox')}
+          {t('lmtp.Unread')}
         </button>
       )}
       <select aria-label={t('lmtp.AllProjects')} value={filter} onChange={(e) => select(e.target.value)}>
@@ -306,54 +393,145 @@ export function Kanban({
       else if (id) await run({ id })
     }
   }
-  function card(j: Job) {
+  function mailTime(j: Job) {
+    return mode === 'sent' ? sent.get(j.id)?.time || createdAt(j) : (latestMail.get(j.id)?.time ?? j.updated)
+  }
+  function mailbox() {
     return (
-      <div className="lm-card-wrap" key={j.id}>
-        <button
-          className="lm-card"
-          aria-current={id === j.id ? true : undefined}
-          onClick={() => {
-            navigate(j.id)
-          }}
-        >
-          <small title={j.cwd} dir="ltr">
-            {label(j.cwd)} / {shortBranch(j.branch)}
-          </small>
-          <strong>{j.prompt}</strong>
-          <small className="lm-meta">
-            {data?.mail.some((m) => m.job === j.id && m.unread) ? t('lmtp.Inbox') + ' / ' : ''}
-            <span>{j.status}</span> <time dateTime={new Date(createdAt(j)).toISOString()}>{new Date(createdAt(j)).toLocaleString(undefined,{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'})}</time>{' '}
-            {j.running && duration(Date.now() - (j.started || j.updated))}
-          </small>
-        </button>
-        {canArchive(j) && (
-          <button
-            type="button"
-            className="lm-card-action"
-            aria-label={archiveLabel(j)}
-            title={archiveLabel(j)}
-            onClick={() => toggleArchive(j)}
-          >
-            <svg
-              aria-hidden="true"
-              width="18"
-              height="18"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.7"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <rect x="3" y="3" width="18" height="4" rx="1" />
-              <path d="M5 7v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7" />
-              <path d={j.archivedAt ? 'M12 17v-7m-3 3 3-3 3 3' : 'M12 10v7m-3-3 3 3 3-3'} />
-            </svg>
-          </button>
+      <div className="lm-mailbox">
+        {jobs.length ? (
+          jobs.sort((a, b) => mailTime(b) - mailTime(a)).map(card)
+        ) : (
+          <p className="lm-empty">{t('lmtp.NoResults')}</p>
         )}
       </div>
     )
   }
+  function card(j: Job) {
+    const mail = latestMail.get(j.id)
+    const date = new Date(mailTime(j))
+    const outgoing = mode === 'sent' || !mail
+    return (
+      <div className="lm-card-wrap lm-thread" key={j.id} data-unread={unreadJobs.has(j.id) || undefined}>
+        <button className="lm-card" aria-current={id === j.id || undefined} onClick={() => navigate(j.id)}>
+          <span className="lm-sender" title={j.cwd}>
+            {unreadJobs.has(j.id) && <i aria-label={t('lmtp.Unread')} />}
+            {outgoing && t('lmtp.To') + ' · '}Operator · {label(j.cwd)} / {shortBranch(j.branch)}
+          </span>
+          <strong>{mailTitle(j.prompt)}</strong>
+          <span className="lm-preview">{outgoing ? sent.get(j.id)?.body || j.prompt : mail.body}</span>
+          <span className="lm-state" data-running={j.running || undefined}>
+            {j.status}
+          </span>
+          <time dateTime={date.toISOString()} title={date.toLocaleString()}>
+            {date.toDateString() === new Date().toDateString()
+              ? date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+              : date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
+          </time>
+        </button>
+        {archiveAction(j)}
+      </div>
+    )
+  }
+  function archiveAction(j: Job) {
+    return (
+      canArchive(j) && (
+        <button
+          type="button"
+          className="lm-card-action"
+          aria-label={archiveLabel(j)}
+          title={archiveLabel(j)}
+          onClick={() => toggleArchive(j)}
+        >
+          <svg
+            aria-hidden="true"
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.7"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <rect x="3" y="3" width="18" height="4" rx="1" />
+            <path d="M5 7v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7" />
+            <path d={j.archivedAt ? 'M12 17v-7m-3 3 3-3 3 3' : 'M12 10v7m-3-3 3 3 3-3'} />
+          </svg>
+        </button>
+      )
+    )
+  }
+  const folders = [
+    {
+      key: 'inbox',
+      title: t('lmtp.Inbox'),
+      count: data?.mail.filter((mail) => mail.unread).length ?? 0,
+      path: 'M3 13l3-9h12l3 9v7H3z M3 13h5l2 3h4l2-3h5',
+    },
+    { key: 'sent', title: t('lmtp.Sent'), path: 'M3 3l18 9-18 9 3-9z M6 12h15' },
+    { key: 'board', title: t('lmtp.Board'), path: 'M3 4h18v16H3z M7 8h10M7 12h10M7 16h10' },
+    {
+      key: 'archive',
+      title: t('lmtp.Archived'),
+      count: archiveCount,
+      path: 'M3 4h18v4H3z M5 8v12h14V8M10 12h4',
+    },
+  ]
+  const folderTitle = folders.find((item) => item.key === mode)?.title
+  const navigation = (
+    <div className="lm-folders">
+      <button
+        className="lm-new-job"
+        onClick={() => {
+          navigate('')
+          compose(true)
+        }}
+      >
+        <svg
+          width="17"
+          height="17"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          aria-hidden="true"
+        >
+          <path d="M14 5l5 5M4 20l5-1L21 7l-5-5L4 14z" />
+        </svg>
+        {t('lmtp.Write')}
+      </button>
+      {folders.map((item) => (
+        <button
+          key={item.key}
+          className="lm-view"
+          data-folder={item.key}
+          aria-pressed={!composing && item.key === mode}
+          onClick={() => {
+            compose(false)
+            navigate('')
+            unreadOnly(false)
+            change(item.key)
+          }}
+        >
+          <svg
+            width="17"
+            height="17"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.7"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d={item.path} />
+          </svg>
+          {item.title}
+          {item.count != null && <span>{item.count}</span>}
+        </button>
+      ))}
+    </div>
+  )
   return (
     <>
       {error && (
@@ -362,54 +540,39 @@ export function Kanban({
         </p>
       )}
       <fieldset className="lm-board-shell" disabled={busy}>
-        <div className="lm-row lm-tabs lm-views">
-          {['board', 'list', 'inbox', 'archive'].map((v, i) => (
-            <button
-              key={v}
-              className="lm-view"
-              aria-pressed={!id && mode === v}
-              onClick={() => {
-                navigate('')
-                if (v === 'archive') unreadOnly(false)
-                change(v)
-              }}
-            >
-              {
-                [
-                  t('lmtp.Board'),
-                  t('lmtp.List'),
-                  t('lmtp.Inbox') + ' ' + (data?.mail.filter((m) => m.unread).length || 0),
-                  t('lmtp.Archived') + ' ' + archiveCount,
-                ][i]
-              }
+        {!navHost && !id && !composing && navigation}
+        {id && (
+          <div className="lm-row lm-tabs lm-views">
+            <button className="lm-back" onClick={() => navigate('')}>
+              ← {folderTitle}
             </button>
-          ))}
-          {job && canArchive(job) && <button onClick={() => toggleArchive(job)}>{archiveLabel(job)}</button>}
-          {job?.sessionId && (
-            <a
-              className="workspace-chat-link"
-              href={sessionDeepLink(job.sessionId)}
-              onClick={() => {
-                sessionStorage.setItem('lmtp.chatSession', job.sessionId!)
-                sessionStorage.setItem('lmtp.workspace', 'chat')
-              }}
-            >
-              {t('agentSwitcher.openInMainChat')}
-            </a>
-          )}
-          <small className="lm-total">
-            {data?.jobs.filter((j) => j.running).length || 0} {t('lmtp.Running')} /{' '}
-            {(data?.jobs.length || 0) - archiveCount} {t('lmtp.Tasks')}
-          </small>
-        </div>
-            {navHost ? (
-              createPortal(
-                <fieldset disabled={busy} className="workspace-filters">
-                  {filters}
-                </fieldset>,
-                navHost,
-              )
-            ) : !id && (
+            {job && canArchive(job) && (
+              <button onClick={() => toggleArchive(job)}>{archiveLabel(job)}</button>
+            )}
+            {job?.sessionId && (
+              <a
+                className="workspace-chat-link"
+                href={sessionDeepLink(job.sessionId)}
+                onClick={() => {
+                  sessionStorage.setItem('lmtp.chatSession', job.sessionId!)
+                  sessionStorage.setItem('lmtp.workspace', 'chat')
+                }}
+              >
+                {t('agentSwitcher.openInMainChat')}
+              </a>
+            )}
+          </div>
+        )}
+        {navHost
+          ? createPortal(
+              <fieldset disabled={busy} className="workspace-filters">
+                {navigation}
+                {!composing && filters}
+              </fieldset>,
+              navHost,
+            )
+          : !id &&
+            !composing && (
               <details className="workspace-filter-menu">
                 <summary>
                   {t('lmtp.FilterJobs')}
@@ -425,7 +588,7 @@ export function Kanban({
         ) : id ? (
           job && data.id === id ? (
             <div className="workspace-detail">
-              <div className="workspace-job-list">{grouped(jobs, 'detail')}</div>
+              <div className="workspace-job-list">{mailbox()}</div>
               <RunView projectLabel={label(job.cwd)} key={id} {...{ job, data, session, run, call, t }} />
             </div>
           ) : (
@@ -433,34 +596,20 @@ export function Kanban({
           )
         ) : (
           <>
-            {!archived && (
-              <>
-                <Compose
-                  label={t('lmtp.Send')}
-                  disabled={!current}
-                  draftKey={'create:' + session}
-                  placeholder={t('lmtp.Describeanewrequest')}
-                  send={(text, fields) =>
-                    current
-                      ? run({ action: 'send', text, cwd: current.path, branch: current.branch, ...fields })
-                      : Promise.resolve(false)
-                  }
-                >
-                  <select
-                    aria-label={t('lmtp.Project')}
-                    value={target}
-                    onChange={(e) => pick(e.target.value)}
-                  >
-                    {paths.map((p) => (
-                      <option key={p} value={p} title={p}>
-                        {label(p)}
-                      </option>
-                    ))}
-                  </select>
-                  <button type="button" onClick={() => (folder ? browse(undefined) : directory(target))}>
-                    {t('lmtp.Browse')}
-                  </button>
-
+            {composing ? (
+              <MailEditor
+                draft={'create:' + session}
+                close={() => compose(false)}
+                t={t}
+                disabled={!current}
+                send={(text, fields) =>
+                  current
+                    ? run({ action: 'send', text, cwd: current.path, branch: current.branch, ...fields })
+                    : Promise.resolve(false)
+                }
+              >
+                <div className="lm-address">
+                  <span>{t('lmtp.To')}</span>
                   <select
                     name="model"
                     aria-label={t('lmtp.Defaultagentmodel')}
@@ -490,80 +639,95 @@ export function Kanban({
                       </option>
                     ))}
                   </select>
-                </Compose>
-                {targetError ? (
-                  <div role="alert">
-                    {targetError}{' '}
-                    <button onClick={() => reloadTargets((n) => n + 1)}>{t('lmtp.Retry')}</button>
-                  </div>
-                ) : (
-                  current && (
-                    <small className="lm-target" dir="ltr">
-                      <span title={current.path}>{label(current.path)}</span> / {shortBranch(current.branch)}
-                    </small>
-                  )
-                )}
-                {folder && (
-                  <article>
-                    <b>{folder.path}</b>
-                    <div className="lm-row">
-                      <button
-                        onClick={() => {
-                          pick(folder.path)
-                          browse(undefined)
-                        }}
-                      >
-                        {t('lmtp.Project')} ✓
+                </div>
+                <div className="lm-address">
+                  <span>{t('lmtp.Project')}</span>
+                  <select
+                    aria-label={t('lmtp.Project')}
+                    value={target}
+                    onChange={(e) => pick(e.target.value)}
+                  >
+                    {paths.map((p) => (
+                      <option key={p} value={p} title={p}>
+                        {label(p)}
+                      </option>
+                    ))}
+                  </select>
+                  <button type="button" onClick={() => (folder ? browse(undefined) : directory(target))}>
+                    {t('lmtp.Browse')}
+                  </button>
+
+                  {targetError ? (
+                    <div role="alert">
+                      {targetError}{' '}
+                      <button type="button" onClick={() => reloadTargets((n) => n + 1)}>
+                        {t('lmtp.Retry')}
                       </button>
-                      {folder.parentPath && (
-                        <button onClick={() => directory(folder.parentPath!)}>↑ ..</button>
-                      )}
-                      {folder.directories.map((f) => (
-                        <button key={f.path} onClick={() => directory(f.path)}>
-                          {f.name}
-                        </button>
-                      ))}
                     </div>
-                  </article>
+                  ) : (
+                    current && (
+                      <small className="lm-target" dir="ltr">
+                        <span title={current.path}>{label(current.path)}</span> /{' '}
+                        {shortBranch(current.branch)}
+                      </small>
+                    )
+                  )}
+                  {folder && (
+                    <article>
+                      <b>{folder.path}</b>
+                      <div className="lm-row">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            pick(folder.path)
+                            browse(undefined)
+                          }}
+                        >
+                          {t('lmtp.Project')} ✓
+                        </button>
+                        {folder.parentPath && (
+                          <button type="button" onClick={() => directory(folder.parentPath!)}>
+                            ↑ ..
+                          </button>
+                        )}
+                        {folder.directories.map((f) => (
+                          <button type="button" key={f.path} onClick={() => directory(f.path)}>
+                            {f.name}
+                          </button>
+                        ))}
+                      </div>
+                    </article>
+                  )}
+                </div>
+              </MailEditor>
+            ) : (
+              <>
+                <div className="lm-mail-heading">
+                  <h2>{folderTitle}</h2>
+                  <small>{jobs.length}</small>
+                </div>
+                {mode === 'board' ? (
+                  <div className="lm-board">
+                    {groups.map((g, i) => {
+                      const rows = jobs.filter((j) => g.includes(j.status))
+                      return (
+                        <section key={i} data-empty={!rows.length || undefined}>
+                          <h3>
+                            {labels[i]} <span>{rows.length}</span>
+                          </h3>
+                          {grouped(rows, 'board-' + i)}
+                        </section>
+                      )
+                    })}
+                  </div>
+                ) : archived && jobs.length ? (
+                  grouped(jobs, mode)
+                ) : (
+                  mailbox()
                 )}
+                {mode === 'board' && !jobs.length && <p className="lm-empty">{t('lmtp.NoResults')}</p>}
               </>
             )}
-            {mode === 'board' ? (
-              <div className="lm-board">
-                {groups.map((g, i) => {
-                  const rows = jobs.filter((j) => g.includes(j.status))
-                  return (
-                    <section key={i} data-empty={!rows.length || undefined}>
-                      <h3>{labels[i]} <span>{rows.length}</span></h3>
-                      {grouped(rows, 'board-' + i)}
-                    </section>
-                  )
-                })}
-              </div>
-            ) : mode === 'list' || archived ? (
-              jobs.length ? (
-                grouped(jobs, mode)
-              ) : (
-                <small>{t('lmtp.EmptyFeed')}</small>
-              )
-            ) : (
-              data.mail
-                .filter((m) => jobs.some((j) => j.id === m.job))
-                .map((m) => (
-                  <button
-                    key={m.job + m.id}
-                    className="lm-card"
-                    onClick={() => {
-                      navigate(m.job)
-                    }}
-                  >
-                    {m.unread ? t('lmtp.Inbox') + ' / ' : ''}
-                    {m.kind} / {m.body}
-                  </button>
-                ))
-            )}
-            {mode === 'inbox' && !data.mail.some(m=>jobs.some(j=>j.id===m.job)) && <p className="lm-empty">{t('lmtp.EmptyFeed')}</p>}
-            {mode === 'board' && !jobs.length && <p className="lm-empty">{t('lmtp.NoResults')}</p>}
           </>
         )}
       </fieldset>
@@ -637,8 +801,20 @@ function RunView({
   const [loadingOlder, loading] = useState(false),
     [pageError, setPageError] = useState(''),
     [activity, showActivity] = useState(false)
-  const list = useRef<HTMLDivElement>(null)
   useEffect(() => sessionStorage.setItem('kb-view:' + j.id, String(view)), [view, j.id])
+  const [historyReports, setHistoryReports] = useState<EventRow[]>(data.reports ?? [])
+  useEffect(() => {
+    const rows = data.reports ?? []
+    setHistoryReports((prev) => {
+      const newer = rows.filter((row) => row.id > (prev.at(-1)?.id ?? 0))
+      return newer.length ? [...prev, ...newer] : prev
+    })
+  }, [data.reports])
+  const [reportEnd, setReportEnd] = useState(false)
+  const reportCursor = historyReports[0]?.id
+  const olderReports = !reportEnd && historyReports.length >= 50
+  const list = useRef<HTMLDivElement>(null)
+  const followMail = useRef(true)
   const merge = useCallback(
     (rows: EventRow[]) =>
       update((prev) =>
@@ -661,46 +837,70 @@ function RunView({
     stream.onerror = () => offline(true)
     return () => stream.close()
   }, [session, j.id, merge, run])
-  useEffect(() => {
-    if (follow && list.current) list.current.scrollTop = list.current.scrollHeight
-  }, [follow, activity, events.length, view, data.thread?.length])
   const tasks = data.tasks || [],
     agents = data.agents || [],
     thread = data.thread || [],
     done = tasks.filter((a) => a.status === 'completed').length
   const usage = data.metrics?.tokens || 0
   const cost = data.metrics?.cost || 0
-  const context = events.findLast((e) => e.kind === 'assistant' && e.agent === 'Operator' && e.tokens != null && e.context)
+  const context = events.findLast(
+    (e) => e.kind === 'assistant' && e.agent === 'Operator' && e.tokens != null && e.context,
+  )
   const start = Math.min(...agents.map((a) => a.started ?? Infinity))
   const span = Math.max(1, ...agents.map((a) => (a.ended || Date.now()) - start))
   const checks = data.metrics?.checks
   const files = events.filter((e) => e.kind === 'file')
   const callKey = (e: EventRow) => [e.run, e.agent, e.call].join(':')
   const latest = new Map(events.filter((e) => e.call).map((e) => [callKey(e), e.id]))
-  const feed = events.filter(
-    (e) =>
-      (!agent || agent === e.agent) &&
-      (!errors || e.failed) &&
-      (!e.call || (view === 1 && e.kind === 'start') || latest.get(callKey(e)) === e.id) &&
-      (view === 0
-        ? ['stream', 'assistant', 'start', 'result', 'file', 'check'].includes(e.kind) && !!(e.body || e.tool)
-        : view === 4
-          ? e.kind === 'file'
-          : view === 5
-            ? e.kind === 'check'
-            : true),
-  )
-  if (view === 0 && !agent && !errors)
+  const feed: EventRow[] = []
+  if (view === 0) {
+    // The snapshot includes earlier reports. SSE can be ahead of the next poll.
+    const reports = new Map(historyReports.map((e) => [e.id, e]))
+    for (const e of events) {
+      if (e.kind === 'assistant' && e.agent === 'Operator' && !e.failed && e.body.trim()) reports.set(e.id, e)
+    }
+    feed.push({
+      id: 0,
+      run: 0,
+      time: createdAt(j),
+      kind: 'mail',
+      agent: 'Reply',
+      body: j.prompt,
+    })
+    for (const report of reports.values()) feed.push(report)
     for (const m of thread)
       feed.push({ id: -m.id, run: 0, time: m.time || 0, kind: 'mail', agent: m.kind, body: m.body })
+  } else {
+    for (const e of events) {
+      if (agent && agent !== e.agent) continue
+      if (errors && !e.failed) continue
+      if (view === 4 && e.kind !== 'file') continue
+      if (view === 5 && e.kind !== 'check') continue
+      if (e.call && !(view === 1 && e.kind === 'start') && latest.get(callKey(e)) !== e.id) continue
+      feed.push(e)
+    }
+  }
+  feed.sort((a, b) => a.time - b.time)
+  const lastId = feed.at(-1)?.id
+  useEffect(() => {
+    const el = list.current
+    if (!el || !(view === 0 ? followMail.current : follow)) return
+    const last = el.lastElementChild
+    // Start long letters at their header, keeping short updates in context.
+    el.scrollTop =
+      view === 0 && last && last.clientHeight > el.clientHeight
+        ? el.scrollTop + last.getBoundingClientRect().top - el.getBoundingClientRect().top
+        : el.scrollHeight
+  }, [follow, lastId, view])
   const titles = [
-    t('lmtp.Conversation'),
+    t('lmtp.Progress'),
     t('lmtp.Timeline'),
     t('lmtp.Subagents'),
     t('lmtp.Tasks'),
     t('lmtp.Files'),
     t('lmtp.Checks'),
   ]
+  const [replying, setReplying] = useState(false)
   const [defer, setDefer] = useState(false)
   const reply = (text: string) =>
     run({ action: defer && j.running ? 'supplement' : 'reply', id: j.id, text, revision: j.revision })
@@ -717,7 +917,7 @@ function RunView({
           {j.effort && ' / ' + j.effort} / {t('lmtp.Round')} {j.run || 0}
         </small>
       </div>
-      <h2>{j.prompt}</h2>
+      <h2>{mailTitle(j.prompt)}</h2>
       <div className="lm-row lm-tabs">
         {titles.map((title, i) => (
           <button
@@ -725,6 +925,7 @@ function RunView({
             aria-pressed={i === view}
             onClick={() => {
               tab(i)
+              if (i === 0) followMail.current = true
               focus('')
               only(false)
             }}
@@ -735,7 +936,7 @@ function RunView({
       </div>
       <div className="lm-split" data-activity={activity}>
         <div>
-          {view !== 2 && view !== 3 && (
+          {view !== 0 && view !== 2 && view !== 3 && (
             <div className="lm-row">
               <select value={agent} onChange={(e) => focus(e.target.value)} aria-label={t('lmtp.AllAgents')}>
                 <option value="">{t('lmtp.AllAgents')}</option>
@@ -756,13 +957,16 @@ function RunView({
           <div
             ref={list}
             className="lm-feed"
+            data-mail={view === 0 || undefined}
             onScroll={(e) => {
               const el = e.currentTarget
-              if (el.scrollHeight - el.scrollTop - el.clientHeight > 30) track(false)
+              const atEnd = el.scrollHeight - el.scrollTop - el.clientHeight <= 30
+              if (view === 0) followMail.current = atEnd
+              else if (!atEnd) track(false)
             }}
           >
             {pageError && <p role="alert">{pageError}</p>}
-            {older && (
+            {(view === 0 ? olderReports : older && view !== 2 && view !== 3) && (
               <button
                 disabled={loadingOlder}
                 onClick={async () => {
@@ -770,10 +974,17 @@ function RunView({
                   loading(true)
                   setPageError('')
                   try {
-                    track(false)
-                    const rows = await call({ action: 'events', id: j.id, before: events[0].id })
-                    merge(rows)
-                    more(rows.length === 100)
+                    if (view === 0) {
+                      followMail.current = false
+                      const rows = await call({ action: 'reports', id: j.id, before: reportCursor })
+                      setHistoryReports((prev) => [...rows, ...prev])
+                      setReportEnd(rows.length < 50)
+                    } else {
+                      track(false)
+                      const rows = await call({ action: 'events', id: j.id, before: events[0].id })
+                      merge(rows)
+                      more(rows.length === 100)
+                    }
                   } catch (e) {
                     setPageError(String(e))
                   } finally {
@@ -809,49 +1020,62 @@ function RunView({
                       <TaskDetails task={a} t={t} />
                     </article>
                   ))
-                : feed
-                    .sort((a, b) => a.time - b.time)
-                    .map((e, i) => (
-                      <div
-                        key={e.id}
-                        className={
-                          'lm-event ' + (e.failed ? 'lm-failed' : e.kind === 'mail' ? 'lm-letter' : '')
-                        }
-                      >
-                        {view === 1 && e.run !== feed[i - 1]?.run && (
-                          <b>
-                            {t('lmtp.Round')} {e.run}
-                          </b>
-                        )}
+                : feed.map((e, i) => (
+                    <div
+                      key={e.id}
+                      className={
+                        'lm-event ' + (e.failed ? 'lm-failed' : e.kind === 'mail' ? 'lm-letter' : '')
+                      }
+                    >
+                      {view === 1 && e.run !== feed[i - 1]?.run && (
+                        <b>
+                          {t('lmtp.Round')} {e.run}
+                        </b>
+                      )}
+                      {view === 0 ? (
+                        <div className="lm-envelope">
+                          <b>{e.agent === 'Reply' ? t('lmtp.Me') : 'Operator'}</b>
+                          <span>
+                            {t('lmtp.To')}　{e.agent === 'Reply' ? 'Operator' : t('lmtp.Me')}
+                          </span>
+                          {e.agent !== 'Reply' && <em>{e.kind === 'mail' ? e.agent : t('lmtp.Progress')}</em>}
+                          <time>{new Date(e.time).toLocaleString()}</time>
+                        </div>
+                      ) : (
                         <small>
                           {e.time ? clock(e.time) : ''} / {e.agent || 'Kanban'}{' '}
                           {e.elapsed != null ? ' / ' + e.elapsed + 'ms' : ''}{' '}
                           {e.tokens ? e.tokens + ' tokens' : ''}
                         </small>
-                        {e.tool ? (
-                          <details>
-                            <summary>
-                              {e.kind === 'start' ? '◌' : e.failed ? '✗' : '✓'} {e.tool}　
-                              {e.body.split('\n')[0].slice(0, 100)}
-                            </summary>
-                            <pre>{e.body}</pre>
-                          </details>
-                        ) : (
-                          <p className="lm-prose">{e.body}</p>
-                        )}
-                      </div>
-                    ))}
+                      )}
+                      {e.tool ? (
+                        <details>
+                          <summary>
+                            {e.kind === 'start' ? '◌' : e.failed ? '✗' : '✓'} {e.tool}　
+                            {e.body.split('\n')[0].slice(0, 100)}
+                          </summary>
+                          <pre>{e.body}</pre>
+                        </details>
+                      ) : view === 0 && e.agent !== 'Reply' ? (
+                        <MarkdownBody cwd={j.cwd} keepLineBreaks>
+                          {e.body}
+                        </MarkdownBody>
+                      ) : (
+                        <p className="lm-prose">{e.body}</p>
+                      )}
+                    </div>
+                  ))}
             {!(view === 2 ? agents : view === 3 ? tasks : feed).length && (
               <small>{t('lmtp.EmptyFeed')}</small>
             )}
           </div>
-          {j.running && (
+          {replying && j.running && (
             <label>
               <input type="checkbox" checked={defer} onChange={(e) => setDefer(e.target.checked)} />
               {t('lmtp.Supplement')}
             </label>
           )}
-          {j.running && !defer && <small>{t('lmtp.Interrupted')}</small>}
+          {replying && j.running && !defer && <small>{t('lmtp.Interrupted')}</small>}
           {j.status === 'Waiting reply' && thread[0]?.questions ? (
             <Questions
               key={thread[0].id}
@@ -861,7 +1085,20 @@ function RunView({
               onAnswer={(answers) => reply(JSON.stringify(answers))}
             />
           ) : (
-            !j.archivedAt && <Compose draftKey={j.id} label={t('lmtp.Reply')} send={reply} />
+            !j.archivedAt &&
+            (replying ? (
+              <MailEditor
+                draft={j.id}
+                replyTo={'Operator · Re: ' + mailTitle(j.prompt)}
+                t={t}
+                close={() => setReplying(false)}
+                send={reply}
+              />
+            ) : (
+              <button className="lm-reply" onClick={() => setReplying(true)}>
+                ↩　{t('lmtp.MailReply')}
+              </button>
+            ))
           )}
         </div>
         <aside>
@@ -878,7 +1115,7 @@ function RunView({
           {context?.context && (
             <small>
               Operator / {Math.round((100 * (context.tokens || 0)) / context.context)}%{' '}
-              <UsageMeter label={t("session.context")} max={context.context} value={context.tokens} />
+              <UsageMeter label={t('session.context')} max={context.context} value={context.tokens} />
             </small>
           )}
           {checks && checks.passed + checks.failed > 0 && (
@@ -911,6 +1148,7 @@ function RunView({
           {agents.map((a) => (
             <button
               key={a.id}
+              className="lm-agent-row"
               onClick={() => {
                 tab(1)
                 focus(a.id)
@@ -918,10 +1156,15 @@ function RunView({
                 only(false)
               }}
             >
-              <span style={{ width: '100%' }}>
-                ↳ {a.role} / {a.status} {a.started && duration((a.ended || Date.now()) - a.started)}
+              <span>
+                ↳ {a.role} / {a.status}{' '}
+                {a.started && <time>{duration((a.ended || Date.now()) - a.started)}</time>}
                 {a.started && (
-                  <TimelineBar start={a.started - start} duration={(a.ended || Date.now()) - a.started} span={span}/>
+                  <TimelineBar
+                    start={a.started - start}
+                    duration={(a.ended || Date.now()) - a.started}
+                    span={span}
+                  />
                 )}
               </span>
             </button>
@@ -929,7 +1172,7 @@ function RunView({
           <b>
             {t('lmtp.Tasks')} / {done}/{tasks.length}
           </b>
-          {!!tasks.length && <ProgressBar label={t("lmtp.Tasks")} value={done} max={tasks.length} />}
+          {!!tasks.length && <ProgressBar label={t('lmtp.Tasks')} value={done} max={tasks.length} />}
           {tasks.map((a) => (
             <div key={a.id}>
               {a.status === 'completed' ? '✓' : a.status === 'running' ? '◉' : '○'} {a.title}

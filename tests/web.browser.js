@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { spawn, execFileSync } from 'node:child_process'
+import { spawn, spawnSync, execFileSync } from 'node:child_process'
 import { setTimeout as wait } from 'node:timers/promises'
 import { createServer } from 'node:net'
 const tmp = mkdtempSync(join(tmpdir(), 'lmtp-browser-'))
@@ -49,6 +49,22 @@ try {
   for (let n = 0; n < 150 && !output.includes('Ready') && child.exitCode === null; n++) await wait(200)
   const password = output.match(/Local password: (\S+)/)?.[1]
   assert.ok(password && output.includes('Ready'), output.replace(password, '***'))
+  const duplicate = () => spawnSync(process.execPath, [
+    resolve(process.env.LMTP_TEST_CLI || 'dist/src/cli.js'),
+    'web', '--no-open', '--port', '0' + port, '--project', project,
+  ], { env: { ...process.env, LMTP_HOME: home }, encoding: 'utf8', timeout: 10000 })
+  const second = duplicate()
+  assert.equal(second.status, 1)
+  assert.match(second.stderr, /already owns port/)
+  assert.doesNotMatch(second.stdout, /Local password/)
+  if (process.platform === 'linux') {
+    child.kill('SIGSTOP')
+    try {
+      assert.match(duplicate().stderr, /suspended.*jobs -l/)
+    } finally {
+      child.kill('SIGCONT')
+    }
+  }
   assert.ok(!(await fetch(url + '/api/v1/lmtp', { method: 'POST', redirect: 'manual' })).ok)
   browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH })
   page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1300, height: 800 } })
@@ -59,6 +75,22 @@ try {
   await page.locator('#web-login-password').press('Enter')
   await page.waitForSelector('.lm-rail', { state: 'attached' })
   await page.waitForTimeout(1800)
+  const effort = page.getByRole('button', { name: '更改推理级别' })
+  await effort.click()
+  await page.getByRole('option', { name: /^high/ }).click()
+  await assertEventually(async () => (await effort.innerText()).includes('high'), 'change effort')
+  await page.setViewportSize({ width: 320, height: 540 })
+  await wait(350)
+  await effort.click()
+  const menu = page.getByRole('option', { name: /^high/ }).locator('xpath=ancestor::*[contains(@class,"motion-open-up")][1]')
+  await menu.waitFor()
+  await assertEventually(async () => menu.evaluate((el) => {
+    const rect = el.getBoundingClientRect()
+    return rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight
+  }), 'reasoning menu fits mobile viewport')
+  await effort.click()
+  await page.setViewportSize({ width: 1300, height: 800 })
+  await wait(350)
   const lightPalettes = await page.evaluate(() => {
     const root = document.documentElement
     const original = root.dataset.theme
@@ -96,12 +128,19 @@ try {
   await pane.locator('.lm-primary').click()
   await pane.getByText(/task-1.*Browser task/).waitFor()
   await navigate('board')
-  await pane.locator('textarea').fill('Local board test')
+  await page.locator('.lm-new-job').click()
+  assert.equal(await pane.locator('[name=title]').count(), 0)
+  const original = 'Local board test\n\nOriginal message'
+  await pane.locator('textarea').fill(original)
+  assert.equal(await pane.locator('.lm-mailbox').count(), 0)
+  if (process.env.LMTP_SCREENSHOT) await page.screenshot({ path: '/tmp/lmtp-compose.png' })
   await pane.locator('.lm-primary').click()
   await pane.locator('.lm-run').waitFor()
   await page.setViewportSize({ width: 1705, height: 902 })
   await pane.locator('.lm-split aside').waitFor()
   await pane.locator('.lm-letter').filter({ hasText: 'Assistance' }).waitFor()
+  assert.equal(await pane.locator('.lm-run h2').innerText(), 'Local board test')
+  assert.equal(await pane.locator('.lm-letter .lm-prose').first().textContent(), original)
   const layout = await pane.evaluate((panel) => {
     const box = (selector) => panel.querySelector(selector).getBoundingClientRect()
     return {
@@ -109,7 +148,7 @@ try {
       right: panel.getBoundingClientRect().right,
       left: panel.getBoundingClientRect().left,
       feed: box('.lm-feed').height,
-      bottom: box('.lm-run .lm-compose').bottom,
+      bottom: box('.lm-run .lm-reply').bottom,
       sidebar: box('.lm-split aside').bottom,
     }
   })
@@ -123,9 +162,8 @@ try {
   assert.ok(layout.feed > 300 && Math.abs(layout.bottom - layout.sidebar) < 4, JSON.stringify(layout))
   await assertEventually(
     async () =>
-      await pane
-        .locator('fieldset > .lm-row button')
-        .nth(2)
+      await page
+        .locator('[data-folder=inbox]')
         .innerText()
         .then((s) => s.endsWith('0')),
     'open thread read receipt',
@@ -150,7 +188,7 @@ try {
   await page.waitForTimeout(1500)
   await page.setViewportSize({ width: 900, height: 900 })
   await navigate('board')
-  await pane.locator('.lm-board').waitFor()
+  await pane.locator('.lm-board-shell > .lm-mailbox').waitFor()
   if (process.env.LMTP_SCREENSHOT) await page.screenshot({ path: '/tmp/lmtp-tablet.png' })
   await navigate('chat')
   await pane.waitFor({ state: 'hidden' })
@@ -162,6 +200,15 @@ try {
   if (process.env.LMTP_SCREENSHOT) await page.screenshot({ path: '/tmp/lmtp-mobile.png' })
   await page.keyboard.press('Escape')
   await navigate('chat')
+  await effort.click()
+  await page.getByRole('option', { name: /^low/ }).click()
+  await assertEventually(async () => (await effort.innerText()).includes('low'), 'change mobile effort')
+  assert.ok(
+    await effort.evaluate((el) => {
+      const controls = el.closest('.chat-input-controls')
+      return controls.scrollWidth <= controls.clientWidth && controls.clientHeight < 65
+    }),
+  )
   const composer = page.locator('.chat-input-textarea').first()
   await composer.fill('/memory')
   await page.locator('.chat-input-shell button[aria-label="发送"]').click()
@@ -173,8 +220,11 @@ try {
   await page.waitForSelector('.lm-rail', { state: 'attached' })
   await page.waitForTimeout(1500)
   await navigate('board')
-  await pane.locator('.lm-board').waitFor()
+  await pane.locator('.lm-board-shell > .lm-mailbox').waitFor()
   assert.equal(await pane.locator('.lm-card').count(), 1)
+  await page.locator('[data-folder=sent]').click()
+  await pane.locator('.lm-thread .lm-preview').filter({ hasText: 'Original message' }).waitFor()
+  await page.locator('.lm-new-job').click()
   await pane.locator('.lm-target').waitFor()
   const targetRequest = '**/api/v1/lmtp'
   const rejectTarget = async (route) => {
@@ -201,11 +251,13 @@ try {
   await pane.locator('.lm-run h2').filter({ hasText: 'Cross project' }).waitFor()
   assert.equal(await pane.locator('.lm-run span[title="' + project + '"]').innerText(), 'project')
   await pane.locator('.lm-letter').filter({ hasText: 'Assistance' }).waitFor()
+  await pane.locator('.lm-reply').click()
   await pane.locator('.lm-run textarea').fill('Extra instruction')
   await pane.locator('.lm-run .lm-primary').click()
   await pane.locator('.lm-letter').filter({ hasText: 'Extra instruction' }).waitFor()
-  await pane.locator('fieldset > .lm-row button').first().click()
-  await pane.locator('.lm-board').waitFor()
+  await pane.locator('.lm-back').click()
+  await pane.locator('.lm-preview').filter({ hasText: 'Extra instruction' }).waitFor()
+  await pane.locator('.lm-board-shell > .lm-mailbox').waitFor()
   assert.equal(await pane.locator('.lm-card').count(), 2)
   await page.emulateMedia({ colorScheme: 'dark' })
   await page.waitForTimeout(200)
@@ -285,17 +337,17 @@ try {
     .filter({ hasText: 'Cross project' })
     .locator('.lm-card-action')
     .click()
-  await pane.locator('.lm-board').waitFor()
+  await pane.locator('.lm-board-shell > .lm-mailbox').waitFor()
   assert.equal(await pane.locator('.lm-card').count(), 1)
   assert.equal((await extension('board')).jobs.length, 1)
   assert.equal((await extension('board', { includeArchived: true })).jobs.length, 2)
-  await pane.getByRole('button', { name: /^(已归档|Archived) 1$/ }).click()
+  await page.locator('[data-folder=archive]').filter({ hasText: '1' }).click()
   const today = pane.locator('.lm-day button[aria-expanded]').first()
   await today.click()
   assert.equal(await pane.locator('.lm-card').count(), 0)
-  await pane.locator('fieldset > .lm-row button').first().click()
-  await pane.locator('.lm-board').waitFor()
-  await pane.getByRole('button', { name: /^(已归档|Archived) 1$/ }).click()
+  await page.locator('[data-folder=inbox]').click()
+  await pane.locator('.lm-board-shell > .lm-mailbox').waitFor()
+  await page.locator('[data-folder=archive]').filter({ hasText: '1' }).click()
   assert.equal(await today.getAttribute('aria-expanded'), 'false')
   await today.click()
   await pane.locator('.lm-card').filter({ hasText: 'Cross project' }).click()
@@ -303,17 +355,88 @@ try {
     .locator('fieldset > .lm-row')
     .getByRole('button', { name: /^(恢复|Restore)$/ })
     .click()
-  await pane.getByRole('button', { name: /^(已归档|Archived) 0$/ }).waitFor()
-  await pane.locator('fieldset > .lm-row button').first().click()
-  await pane.locator('.lm-board').waitFor()
+  await page.locator('[data-folder=archive]').filter({ hasText: '0' }).waitFor()
+  await page.locator('[data-folder=inbox]').click()
+  await pane.locator('.lm-board-shell > .lm-mailbox').waitFor()
   assert.equal(await pane.locator('.lm-card').count(), 2)
+  await page.locator('[data-folder=board]').click()
+  await pane.locator('.lm-board').waitFor()
+  const groups = await pane.locator('.lm-board section').evaluateAll((rows) =>
+    rows.map((row) => row.getBoundingClientRect().toJSON()))
+  assert.equal(groups.length, 5)
+  assert.ok(groups.every((rect, i) => !i || rect.top >= groups[i - 1].bottom))
+  if (process.env.LMTP_SCREENSHOT) await page.screenshot({ path: '/tmp/lmtp-stacked.png' })
   await pane
     .locator('.lm-board .lm-card-wrap')
     .filter({ hasText: 'Cross project' })
     .locator('.lm-card-action')
     .click()
-  await pane.getByRole('button', { name: /^(已归档|Archived) 1$/ }).waitFor()
+  await page.locator('[data-folder=archive]').filter({ hasText: '1' }).waitFor()
   assert.equal(await pane.locator('.lm-board .lm-card').count(), 1)
+  // Replay a long delivery, early report and crowded activity sidebar.
+  await page.route(targetRequest, async (route) => {
+    const req = route.request()
+    if (req.method() !== 'POST' || req.postDataJSON()?.name !== 'board') return route.continue()
+    const response = await route.fetch()
+    const json = await response.json()
+    const data = json.data
+    if (req.postDataJSON().action === 'reports' && req.postDataJSON().before === 900001)
+      json.data = [{ id: 900000, time: 1, kind: 'assistant', agent: 'Operator', body: 'Previous page' }]
+    if (data?.mail?.length) {
+      data.mail[0].body = '## Long delivery\n\n1. **Review** `code`\n\n' + 'evidence\n\n'.repeat(80) + 'End of mail'
+      if (data.thread?.length) data.thread[0].body = data.mail[0].body
+      data.mail.push({ ...data.mail[0], id: 900003, body: 'Older delivery', time: 1 })
+      data.reports = Array.from({ length: 50 }, (_, i) => ({
+        id: 900001 + i, time: 1, kind: 'assistant', agent: 'Operator', body: i ? 'Update ' + i : 'Early report',
+      }))
+      data.trace.push({ id: 900102, time: 2, kind: 'result', tool: 'read', body: 'Tool detail' })
+      data.agents = Array.from({ length: 14 }, (_, i) => ({
+        id: 'agent-' + i,
+        role: 'researcher',
+        status: 'running',
+        started: Date.now() - 38000,
+      }))
+    }
+    await route.fulfill({ response, json })
+  })
+  await page.locator('[data-folder=inbox]').click()
+  const preview = pane.locator('.lm-preview').filter({ hasText: 'Long delivery' })
+  await preview.waitFor()
+  assert.ok(await preview.evaluate((el) => el.clientHeight < 30 && el.scrollWidth > el.clientWidth))
+  assert.equal(await pane.locator('.lm-thread').count(), 1)
+  await preview.click()
+  await pane.locator('.lm-feed').getByText('Early report').waitFor()
+  assert.equal(await pane.locator('.lm-feed details').count(), 0)
+  await assertEventually(async () => pane.locator('.lm-feed').evaluate((el) =>
+    Math.abs(el.lastElementChild.getBoundingClientRect().top - el.getBoundingClientRect().top) < 2,
+  ), 'open long mail at its header')
+  const feed = pane.locator('.lm-feed')
+  const letter = feed.locator('.lm-letter').last()
+  await letter.locator('h2').filter({ hasText: 'Long delivery' }).waitFor()
+  await letter.locator('ol strong').filter({ hasText: 'Review' }).waitFor()
+  await letter.locator('code').filter({ hasText: 'code' }).waitFor()
+  await feed.evaluate((el) => { el.scrollTop = el.scrollHeight })
+  await wait(3800)
+  assert.ok(await feed.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight < 2), 'stay at end after poll')
+  await feed.locator(':scope > button').click()
+  await feed.getByText('Previous page').waitFor()
+  assert.equal(await feed.locator(':scope > button').count(), 0)
+  const agents = pane.locator('.lm-agent-row')
+  await agents.first().waitFor()
+  assert.ok(
+    await agents.evaluateAll((rows) =>
+      rows.every(
+        (row) =>
+          row.querySelector('.lm-track').getBoundingClientRect().bottom <= row.getBoundingClientRect().bottom,
+      ),
+    ),
+  )
+  await pane.locator('.lm-run .lm-tabs button').nth(1).click()
+  await pane.locator('.lm-feed summary').filter({ hasText: 'Tool detail' }).waitFor()
+  await page.locator('[data-folder=inbox]').click()
+  await pane.locator('.lm-board-shell > .lm-mailbox').waitFor()
+  await preview.click()
+  await pane.locator('.lm-feed summary').filter({ hasText: 'Tool detail' }).waitFor()
   console.log('WebUI smoke test passed')
 } catch (err) {
   if (page) console.error((await page.locator('body').innerText()).slice(0, 850))

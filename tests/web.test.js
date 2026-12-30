@@ -1,7 +1,8 @@
 import './isolate.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
+import { once } from 'node:events'
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -23,6 +24,26 @@ test('the web launcher accepts only local port and project options', () => {
   assert.throws(() => webArgs(['--port', '65536']))
   assert.throws(() => webArgs(['--port', '-1']))
   assert.equal(webArgs(['--no-open'])['no-open'], true)
+})
+test('web guard blocks duplicate launches even before binding and releases on crash', async () => {
+  const script = `import { guardWeb } from './dist/src/web-cli.js'
+    if (!guardWeb(Number(process.argv[1]))) process.exit(1)`
+  const args = ['--input-type=module', '-e']
+  const owner = spawn(process.execPath, [...args, script + '; console.log("locked"); setInterval(() => {}, 1000)', '30141'])
+  const exited = once(owner, 'exit')
+  const check = (port) => spawnSync(process.execPath, [...args, script, port], { encoding: 'utf8', timeout: 10000 })
+  try {
+    await Promise.race([once(owner.stdout, 'data'), exited.then(() => { throw Error('owner exited early') })])
+    if (process.platform !== 'win32') owner.kill('SIGSTOP')
+    const duplicate = check('30141')
+    assert.equal(duplicate.status, 1)
+    assert.match(duplicate.stderr, /already owns port 30141/)
+    assert.equal(check('30142').status, 0)
+  } finally {
+    owner.kill('SIGKILL')
+    await exited
+  }
+  assert.equal(check('30141').status, 0)
 })
 test('Git stages literal paths and refuses a stale staged snapshot', async () => {
   const cwd = repo('git')
@@ -169,6 +190,44 @@ test('Kanban uses the resolved target for trust and releases the runtime on ever
     await assert.rejects(call({}), /active LMTP/)
   }
 })
+test('Kanban reports survive trace pagination and omit partial, failed and worker messages', async () => {
+  const { Board } = await import('../dist/src/kanban.js')
+  const board = new Board(repo('reports'))
+  const { id } = board.send('review')
+  const job = board.claim(id)
+  const operator = { kind: 'assistant', agent: 'Operator' }
+  board.record(job, operator, 'First stage')
+  for (let i = 0; i < 101; i++) board.record(job, { kind: 'result' }, 'tool')
+  board.record(job, { ...operator, kind: 'stream' }, 'partial')
+  board.record(job, { ...operator, failed: true }, 'error')
+  board.record(job, { ...operator, agent: 'agent-1' }, 'worker')
+  board.record(job, operator, '  ')
+  board.record(job, operator, 'Verified')
+  assert.deepEqual(
+    board.reports(id).map((row) => row.body),
+    ['First stage', 'Verified'],
+  )
+  for (let i = 0; i < 51; i++) board.record(job, operator, 'Report ' + i)
+  const recent = board.reports(id)
+  assert.equal(recent.length, 50)
+  assert.equal(recent[0].body, 'Report 1')
+  assert.equal(recent.at(-1).body, 'Report 50')
+  assert.deepEqual(board.reports(id, recent[0].id).map((row) => row.body), ['First stage', 'Verified', 'Report 0'])
+  board.db.close()
+})
+
+test('Sent shows only the latest reply per thread and keeps it out of the inbox', async () => {
+  const { Board } = await import('../dist/src/kanban.js')
+  const board = new Board(repo('sent'))
+  const { id } = board.send('Subject\n\nOriginal')
+  board.reply(id, 'First', board.get(id).revision)
+  board.reply(id, 'Latest', board.get(id).revision)
+  assert.deepEqual(board.sentPreviews().map((row) => row.body), ['Latest'])
+  assert.deepEqual(board.mail(), [])
+  assert.equal(board.mail(id).length, 2)
+  board.db.close()
+})
+
 test('Kanban separates test commands from references to test files', async () => {
   const { isCheck } = await import('../dist/src/kanban.js')
   for (const cmd of [

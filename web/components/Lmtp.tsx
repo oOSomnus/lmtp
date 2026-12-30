@@ -24,7 +24,7 @@ import type { LmtpPanelRequest } from '@/lib/lmtp-command'
 const tabs = ['board', 'agents', 'tasks', 'questions', 'loops', 'memory', 'git', 'settings'] as const
 type Tab = (typeof tabs)[number]
 const icons = [
-  'M4 5h16v14H4z M9 5v14m6-14v14M5 9h3m3 4h3m2-5h3',
+  'M2 5h20v14H2z M2 5l10 8L22 5',
   'M9 3h6v5H9zM3 16h6v5H3zm12 0h6v5h-6zM12 8v4m-6 4v-4h12v4',
   'M4 6l2 2 3-4m3 3h8M4 13l2 2 3-4m3 3h8M5 20h15',
   'M4 4h16v13H9l-5 4zM10 9a2 2 0 1 1 3 2l-1 1m0 2v.1',
