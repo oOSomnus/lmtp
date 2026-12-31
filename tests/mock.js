@@ -117,11 +117,16 @@ globalThis.fetch = async (input, options) => {
     calls.length = 0
     if (!tools.length)
       calls.push(call('ask_user', { questions: [{ type: 'text', question: 'Board preference?' }] }))
+    const plan = {
+      title: 'Board task',
+      required: true,
+      summary: 'Investigation using a reviewer',
+      acceptance: ['Cite findings'],
+    }
     const boardAnswer = latest?.includes('board-answer')
-    if (boardAnswer && tools.length === 1)
-      calls.push(call('task_create', { title: 'Board task', required: true }))
+    if (boardAnswer && tools.length === 1) calls.push(call('task_create', plan))
     if (boardAnswer && tools.length === 2)
-      calls.push(call('spawn_agent', { role: 'general', prompt: 'board worker' }))
+      calls.push(call('spawn_agent', { role: 'general', task_id: 'task-1', prompt: 'board worker' }))
     if (boardAnswer && tools.length === 3) calls.push(call('wait_agent', { timeout: 5000 }))
     if (boardAnswer && tools.length === 4) calls.push(call('wait_agent', { timeout: 5000 }))
     if (boardAnswer && tools.length === 5)
@@ -135,13 +140,31 @@ globalThis.fetch = async (input, options) => {
       )
     if (boardAnswer && tools.length === 6)
       calls.push(call('kanban_finish', { kind: 'Delivery', body: 'Board verified delivery' }))
+    if (latest?.includes('board-followup')) {
+      if (tools.length === 7) calls.push(call('kanban_finish', { kind: 'Delivery', body: 'Stale result' }))
+      if (tools.length === 8) calls.push(call('task_update', { id: 'task-1', progress: 'Rechecking' }))
+      if (tools.length === 9) calls.push(call('kanban_finish', { kind: 'Delivery', body: 'Progress only' }))
+      if (tools.length === 10)
+        calls.push(call('task_update', { id: 'task-1', status: 'completed', result: 'Follow-up verified' }))
+      if (tools.length === 11)
+        calls.push(call('kanban_finish', { kind: 'Delivery', body: 'Board revised delivery' }))
+    }
     const schema = body.tools.find((t) => t.function.name === 'spawn_agent').function.parameters
     if ('model' in schema.properties) throw Error('Operator can select a model')
     if (latest?.includes('board-failure')) {
       calls.length = 0
-      if (!tools.length)
-        calls.push(call('spawn_agent', { role: 'reviewer', model: 'mock/test', prompt: 'fail-review' }))
-      else if (tools.length === 1) calls.push(call('wait_agent', { timeout: 5000 }))
+      if (!tools.length) calls.push(call('write', { path: 'premature.txt', content: 'unplanned' }))
+      else if (tools.length === 1) calls.push(call('task_create', plan))
+      else if (tools.length === 2)
+        calls.push(
+          call('spawn_agent', {
+            role: 'reviewer',
+            task_id: 'task-1',
+            model: 'mock/test',
+            prompt: 'fail-review',
+          }),
+        )
+      else if (tools.length === 3) calls.push(call('wait_agent', { timeout: 5000 }))
     }
   }
   if (child && latest?.includes('fail-review')) {

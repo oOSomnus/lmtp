@@ -1,10 +1,12 @@
 import { NextResponse } from "next/server";
-import { existsSync, readFileSync, writeFileSync } from "fs";
+import { existsSync, readFileSync, realpathSync, writeFileSync } from "fs";
+import { isAbsolute, relative, resolve } from "path";
 import type { SkillInfo, SkillToggleResult } from "@/lib/api-types";
 import { loadSkillsWithInstallInfo } from "@/lib/skills-service";
 import { setDisableModelInvocation } from "@/lib/skill-frontmatter";
 import { cwdAccessRefusal } from "@/lib/file-access";
 import { errorCode, errorMessage } from "@/lib/errors";
+import { skillPaths as runtimeSkillPaths } from "@/lib/lmtp";
 
 export const dynamic = "force-dynamic";
 
@@ -26,13 +28,42 @@ export async function GET(req: Request) {
 
 type ToggleRefusal = Omit<SkillToggleResult, "filePath"> & { status: number; error: string };
 
+async function toggleTargets(cwd: string) {
+  const { additionalSkillPaths, readOnlyRoots } = await runtimeSkillPaths(cwd);
+  const { skills } = await loadSkillsWithInstallInfo(cwd, additionalSkillPaths);
+  return { skills, readOnlyRoots };
+}
+
 const READ_ONLY_CODES = new Set(["EACCES", "EPERM", "EROFS"]);
+
+function isWithin(root: string, target: string) {
+  const rel = relative(root, target);
+  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+}
+
+function isReadOnlySkill(filePath: string, roots: string[]) {
+  const path = resolve(filePath);
+  if (roots.some((root) => isWithin(resolve(root), path))) return true;
+  try {
+    const real = realpathSync(filePath);
+    return roots.some((root) => {
+      try {
+        return isWithin(realpathSync(root), real);
+      } catch {
+        return false;
+      }
+    });
+  } catch {
+    return false;
+  }
+}
 
 /** Edits one loaded skill's file, or returns the status and message that refused it. */
 function toggleSkillFile(
   filePath: string,
   disableModelInvocation: boolean,
   skills: SkillInfo[],
+  readOnlyRoots: string[] = [],
 ): ToggleRefusal | null {
   // The resource loader is the allow-list, as for /api/skills/content: only a
   // file it loads as a skill for this cwd, whatever folder a link puts it in,
@@ -41,6 +72,9 @@ function toggleSkillFile(
   // block carrying a description, and the edit rewrites one key of that block.
   if (!skills.some((item) => item.filePath === filePath) || !existsSync(filePath)) {
     return { status: 404, error: "Skill not found" };
+  }
+  if (isReadOnlySkill(filePath, readOnlyRoots)) {
+    return { status: 409, error: "Skill file is read-only", code: "read_only" };
   }
   const content = readFileSync(filePath, "utf8");
   const updated = setDisableModelInvocation(content, disableModelInvocation);
@@ -84,11 +118,11 @@ export async function PATCH(req: Request) {
       }
       const refusedCwd = await cwdAccessRefusal(cwd);
       if (refusedCwd) return refusedCwd;
-      const { skills } = await loadSkillsWithInstallInfo(cwd!);
+      const { skills, readOnlyRoots } = await toggleTargets(cwd!);
       const results: SkillToggleResult[] = [];
       for (const target of new Set(filePaths as string[])) {
         try {
-          const refused = toggleSkillFile(target, disableModelInvocation, skills);
+          const refused = toggleSkillFile(target, disableModelInvocation, skills, readOnlyRoots);
           if (!refused) results.push({ filePath: target });
           else if (refused.code) results.push({ filePath: target, error: refused.error, code: refused.code });
           else results.push({ filePath: target, error: refused.error });
@@ -102,8 +136,8 @@ export async function PATCH(req: Request) {
     if (typeof filePath !== "string" || !filePath) return NextResponse.json({ error: "filePath required" }, { status: 400 });
     const refusedCwd = await cwdAccessRefusal(cwd);
     if (refusedCwd) return refusedCwd;
-    const { skills } = await loadSkillsWithInstallInfo(cwd!);
-    const refused = toggleSkillFile(filePath, disableModelInvocation, skills);
+    const { skills, readOnlyRoots } = await toggleTargets(cwd!);
+    const refused = toggleSkillFile(filePath, disableModelInvocation, skills, readOnlyRoots);
     if (refused) {
       const { status, ...answer } = refused;
       return NextResponse.json(answer, { status });

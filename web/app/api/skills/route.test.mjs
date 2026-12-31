@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import test, { after } from "node:test";
 import { createJiti } from "jiti";
 
@@ -21,7 +22,7 @@ process.env.HOME = home;
 const jiti = createJiti(import.meta.url, { alias: { "@": process.cwd() } });
 const { allowFileRoot } = await jiti.import("../../../lib/file-access.ts");
 allowFileRoot(project);
-const { PATCH } = await jiti.import("./route.ts");
+const { GET, PATCH } = await jiti.import("./route.ts");
 
 after(async () => {
   if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
@@ -201,4 +202,37 @@ test("a request names an allowed folder before any file is edited", async () => 
   assert.equal((await patchSkills({ cwd: "", filePaths: [skill], disableModelInvocation: true })).status, 400);
   assert.equal((await patchSkills({ cwd: join(root, "outside"), filePath: skill, disableModelInvocation: true })).status, 403);
   assert.equal(await readFile(skill, "utf8"), before);
+});
+
+test("runtime workspace skills are editable while pstack skills stay read-only", async () => {
+  const pstackDir = join(root, "pstack-bundle", "skills");
+  const pstackSkill = await writeSkill(pstackDir, "poteto-mode");
+  const localDir = join(root, "workspaces", "project", "skills");
+  const localSkill = await writeSkill(localDir, "workspace-test");
+  const runtimePath = join(root, "runtime.mjs");
+  const roots = { additionalSkillPaths: [localDir, pstackDir], readOnlyRoots: [pstackDir] };
+  await writeFile(runtimePath, `export async function skillPaths() { return ${JSON.stringify(roots)}; }\n`);
+  const previous = process.env.LMTP_WEB_MODULE;
+  process.env.LMTP_WEB_MODULE = pathToFileURL(runtimePath).href;
+  try {
+    const list = await GET(new Request(`http://localhost/api/skills?cwd=${encodeURIComponent(project)}`));
+    assert.equal(list.status, 200);
+    const { skills } = await list.json();
+    assert.ok(skills.some((skill) => skill.name === "poteto-mode" && skill.filePath === pstackSkill));
+    assert.ok(skills.some((skill) => skill.name === "workspace-test" && skill.filePath === localSkill));
+
+    const before = await readFile(pstackSkill, "utf8");
+    const single = await patchSkills({ filePath: pstackSkill, disableModelInvocation: true });
+    assert.equal(single.status, 409);
+    assert.deepEqual(await single.json(), { error: "Skill file is read-only", code: "read_only" });
+    const batch = await patchSkills({ filePaths: [localSkill, pstackSkill], disableModelInvocation: true });
+    assert.deepEqual(await batch.json(), {
+      results: [{ filePath: localSkill }, { filePath: pstackSkill, error: "Skill file is read-only", code: "read_only" }],
+    });
+    assert.match(await readFile(localSkill, "utf8"), /disable-model-invocation: true/);
+    assert.equal(await readFile(pstackSkill, "utf8"), before);
+  } finally {
+    if (previous === undefined) delete process.env.LMTP_WEB_MODULE;
+    else process.env.LMTP_WEB_MODULE = previous;
+  }
 });

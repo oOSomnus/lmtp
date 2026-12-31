@@ -639,7 +639,7 @@ export function kanban(
               hint = confirm
                 ? 'Cancel task? y / n'
                 : typing
-                  ? 'Ctrl+S Reply   Esc Back'
+                  ? 'Ctrl+S Reply   Esc Back   /skill:<name> for skills'
                   : '1-6 Views   PgUp Earlier   f Follow   ↑↓ Scroll   r Reply   s Supplement   t Retry   c Cancel   Esc Back'
             } else {
               if (!inbox)
@@ -668,7 +668,7 @@ export function kanban(
               }
               if (!list.length) lines.push(dim(inbox ? 'No mail yet' : 'No requests yet'))
               hint = typing
-                ? 'Ctrl+P Project   Ctrl+O Model   Ctrl+S Send   Tab Inbox   Esc Sent'
+                ? 'Ctrl+P Project   Ctrl+O Model   Ctrl+S Send   Tab Inbox   Esc Sent   /skill:<name> for skills'
                 : 'p Project   / Filter   Tab Switch   ↑↓ Select   Enter Open   r Reply   Esc Close'
             }
             return [...header, ...lines, error ? theme.fg('error', clean(error)) : '', dim(hint)].map(

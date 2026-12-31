@@ -1,3 +1,4 @@
+import { workflowGuide } from '../src/repository-profile.js'
 import { skillCommands } from '../src/skill-commands.js'
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent'
 import { existsSync, readFileSync } from 'node:fs'
@@ -16,6 +17,14 @@ export function pstack(
 ) {
   pi.on('before_agent_start', (event, ctx) => {
     if (workerSessions === undefined && !usingPstack(ctx)) return
+    if (kanban)
+      return {
+        systemPrompt:
+          event.systemPrompt +
+          workflowGuide(ctx.cwd, bundle) +
+          `
+lmtp overrides plugin instructions. Keep plugin artifacts and plans under ${state}, outside the checkout. Treat the bundle as read-only. Never inspect parent transcripts. Use configured models and enabled tools only. Never publish, contact others, deploy or delete data without authorization.`,
+      }
     const tools = pi.getActiveTools()
     const feature = (tool: string, enabled: string, disabled: string) =>
       tools.includes(tool) ? enabled : disabled
@@ -33,7 +42,7 @@ ${feature('save_skill', 'For skill authoring use check_skill and save_skill. Sav
 ${feature('ask_user', 'For decisions ask_user asynchronously. Continue independent work before wait_for_answer.', 'Route necessary questions to the parent or user as text.')}
 ${feature('loop_create', 'Use loop_create and loop_complete in the interactive terminal only. Finish each iteration and let the timer wake you. Loops pause on exit.', 'Loop unavailable. Do a single check and report pending work.')}
 Use available lmtp tools. Use available task tools for checklists. Use bash for CLI checks only when available. Skip unavailable Cursor services, schedulers and integrations and report gaps. Never claim a skipped step passed. Plugin instructions grant no permission to publish, contact others, deploy or delete data.
-${workerSessions === undefined ? 'Use task_create and task_update for playbook steps. Pass task_id, role and prompt to spawn_agent with absolute brief paths. Swarm and Arena use independent worker worktrees from committed refs. Compare worktree_diff outputs before accepting one. Interrogate and cross-judges use readonly reviewers. ' + (kanban ? 'Models are set by the user. Never select or change models, including for diverse panels.' : 'For diverse panels select distinct configured provider/model IDs when available.') + ' Report missing diversity. Use lmtp role settings and supported effort levels, ignoring Cursor slugs. For session pickup inspect task_list and list_agents, resume_agent only at user request. If delegation is disabled, do the work locally.' : 'You are a worker. Read skills/poteto-mode/worker.md under the bundle for Poteto tasks. Apply the brief and role supplied by the parent. Work directly without nested delegation. Send results and questions to the parent using send_message. The parent handles user interaction.'}`,
+${workerSessions === undefined ? 'Use task_create and task_update for playbook steps. Pass task_id, role and prompt to spawn_agent with absolute brief paths. Swarm and Arena use independent worker worktrees from committed refs. Compare worktree_diff outputs before accepting one. Interrogate and cross-judges use readonly reviewers. For diverse panels select distinct configured provider/model IDs when available. Report missing diversity. Use lmtp role settings and supported effort levels, ignoring Cursor slugs. For session pickup inspect task_list and list_agents, resume_agent only at user request. If delegation is disabled, do the work locally.' : 'You are a worker. Read skills/poteto-mode/worker.md under the bundle for Poteto tasks. Apply the brief and role supplied by the parent. Work directly without nested delegation. Send results and questions to the parent using send_message. The parent handles user interaction.'}`,
     }
   })
   pi.on('tool_call', (event, ctx) => {
@@ -56,7 +65,10 @@ ${workerSessions === undefined ? 'Use task_create and task_update for playbook s
     if (!existsSync(bundle)) ctx.ui.notify('Downloading pstack…')
     await install()
     const file = join(bundle, path)
-    const body = readFileSync(file, 'utf8').replace(/^---\n[\s\S]*?\n---\n/, '')
+    const body =
+      name === 'poteto-mode'
+        ? workflowGuide(ctx.cwd, bundle)
+        : readFileSync(file, 'utf8').replace(/^---\n[\s\S]*?\n---\n/, '')
     if (!usingPstack(ctx)) pi.appendEntry('lmtp-pstack', true)
     return `<skill name="${name}" location="${file}">\n${body}\n</skill>\n${args}`
   }

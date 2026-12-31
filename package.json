@@ -35,7 +35,7 @@
   ],
   "scripts": {
     "build": "npm run build:cli && npm run build:web",
-    "test": "npm run build:cli && node tests/core.test.js",
+    "test": "npm run build:cli && node tests/core.test.js && node --test tests/mailbox-skills.test.js",
     "prepack": "npm run build",
     "upstream:check": "npm run build:cli && node dist/src/cli.js update --check",
     "upstream:update": "npm run build:cli && node dist/src/cli.js update",

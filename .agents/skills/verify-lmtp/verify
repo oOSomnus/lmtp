@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/../../.."
+
+doctor() {
+  command -v git node python3
+  node -e 'if (!require("semver").satisfies(process.version, require("./package.json").engines.node)) process.exit(1)'
+  node --check dist/src/cli.js
+  python3 - <<'PY'
+import json, os, pty, sqlite3
+from pathlib import Path
+if not __debug__:
+    raise SystemExit("Python assertions disabled")
+assert "mock" in json.loads(Path("tests/models.json").read_text())["providers"]
+assert Path("tests/mock.js").is_file()
+for folder in ["src", "extensions"]:
+    for src in Path(folder).rglob("*.ts"):
+        if src.name.endswith(".d.ts"):
+            continue
+        js = Path("dist") / src.with_suffix(".js")
+        if not js.is_file() or js.stat().st_mtime_ns < src.stat().st_mtime_ns:
+            raise SystemExit(f"Rebuild with npm run build:cli for {src}")
+for fd in pty.openpty():
+    os.close(fd)
+print("PTY available, CLI build current, offline fixture present")
+PY
+}
+
+case "${1:-}" in
+  doctor) doctor ;;
+  drive)
+    umask 077
+    proof=$(mktemp -d /tmp/verify-lmtp.XXXXXXXX)
+    echo "$proof"
+    trap 'echo "$?" > "$proof/exit-code"' EXIT
+    doctor > "$proof/doctor.log" 2>&1
+    LMTP_PTY_EVIDENCE="$proof" python3 tests/terminal.integration.py > "$proof/run.log" 2>&1
+    python3 - "$proof" <<'PY'
+import json, sys
+from pathlib import Path
+proof = Path(sys.argv[1])
+events = [json.loads(line) for line in (proof / "trace.jsonl").read_text().splitlines()]
+assert not Path(events[0]["scratch"]).exists()
+assert events[-1]["event"] == "stop"
+assert (proof / "terminal.ansi").stat().st_size
+PY
+    ;;
+  *) echo "Usage: $0 doctor|drive" >&2; exit 2 ;;
+esac

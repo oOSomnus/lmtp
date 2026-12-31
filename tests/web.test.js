@@ -11,7 +11,7 @@ test.after(() => rmSync(temp, { recursive: true, force: true }))
 process.env.LMTP_HOME = join(temp, 'data')
 mkdirSync(process.env.LMTP_HOME)
 writeFileSync(join(process.env.LMTP_HOME, 'config.json'), JSON.stringify({ compaction: 'pi', pstack: false }))
-const { resources, dispatch } = await import('../dist/src/web.js')
+const { resources, dispatch, skillPaths: webSkillPaths } = await import('../dist/src/web.js')
 const { gitPanel } = await import('../dist/src/web-git.js')
 const { webArgs } = await import('../dist/src/web-cli.js')
 function repo(name) {
@@ -19,6 +19,44 @@ function repo(name) {
   execFileSync('git', ['init', '-q', '-b', 'main', cwd])
   return cwd
 }
+test('web resources and skill listing expose pstack skills only when enabled', async () => {
+  const { bundle, workspace } = await import('../dist/src/pstack.js')
+  const pstackSkills = join(bundle, 'skills')
+  const bennySkills = join(bundle, 'automations', 'benny', 'skills')
+  const cwd = repo('pstack-web')
+  const local = join(workspace(cwd), 'skills')
+  const config = join(process.env.LMTP_HOME, 'config.json')
+  mkdirSync(join(pstackSkills, 'poteto-mode'), { recursive: true })
+  mkdirSync(bennySkills, { recursive: true })
+  writeFileSync(
+    join(pstackSkills, 'poteto-mode', 'SKILL.md'),
+    '---\nname: poteto-mode\ndescription: pstack web fixture\n---\nbody\n',
+  )
+  try {
+    assert.ok(!(await resources(cwd)).skills.includes(pstackSkills))
+    assert.deepEqual(await webSkillPaths(cwd), { additionalSkillPaths: [local], readOnlyRoots: [] })
+    writeFileSync(config, JSON.stringify({ compaction: 'pi', pstack: true }))
+    const loaded = await resources(cwd)
+    assert.ok(loaded.skills.includes(pstackSkills))
+    assert.ok(loaded.skills.includes(bennySkills))
+    const paths = await webSkillPaths(cwd)
+    assert.deepEqual(paths.additionalSkillPaths, [local, pstackSkills, bennySkills])
+    assert.deepEqual(paths.readOnlyRoots, [pstackSkills, bennySkills])
+    assert.deepEqual(loaded.skills, [join(process.env.LMTP_HOME, 'agent', 'skills'), ...paths.additionalSkillPaths])
+    const { DefaultResourceLoader } = await import('@earendil-works/pi-coding-agent')
+    const loader = new DefaultResourceLoader({
+      cwd,
+      agentDir: join(process.env.LMTP_HOME, 'agent'),
+      noSkills: true,
+      additionalSkillPaths: loaded.skills,
+    })
+    await loader.reload()
+    assert.ok(loader.getSkills().skills.some((skill) => skill.name === 'poteto-mode'))
+  } finally {
+    writeFileSync(config, JSON.stringify({ compaction: 'pi', pstack: false }))
+    rmSync(bundle, { recursive: true, force: true })
+  }
+})
 test('the web launcher accepts only local port and project options', () => {
   assert.throws(() => webArgs(['--hostname', '0.0.0.0']))
   assert.throws(() => webArgs(['--port', '65536']))

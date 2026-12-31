@@ -6,6 +6,7 @@ import { projectLabels } from '@/lib/project-label'
 import { createdAt, jobGroups } from '@/lib/job-groups'
 import { hitRate } from '@/lib/usage-display'
 import { createPortal } from 'react-dom'
+import type { SkillsResponse } from '@/lib/api-types'
 import { sessionDeepLink } from '@/lib/session-links'
 import { useState, useCallback, useEffect, useRef } from 'react'
 import {
@@ -72,6 +73,7 @@ function MailEditor({
   children,
   replyTo,
   disabled,
+  cwd,
 }: {
   draft: string
   send: (text: string, fields: Input) => Promise<boolean>
@@ -80,8 +82,54 @@ function MailEditor({
   children?: React.ReactNode
   replyTo?: string
   disabled?: boolean
+  cwd?: string
 }) {
   const key = 'kb:' + draft
+  const textarea = useRef<HTMLTextAreaElement>(null)
+  const [skills, setSkills] = useState<string[]>([])
+  const pending = useRef<AbortController | null>(null)
+  const refreshSkills = useCallback(async () => {
+    if (!cwd || pending.current) return
+    const request = new AbortController()
+    pending.current = request
+    try {
+      const response = await fetch('/api/skills?cwd=' + encodeURIComponent(cwd), {
+        signal: request.signal,
+        cache: 'no-store',
+      })
+      if (!response.ok) return
+      const { skills } = (await response.json()) as SkillsResponse
+      if (!request.signal.aborted) setSkills([...new Set(skills.map((skill) => skill.name))].sort())
+    } catch {
+      if (!request.signal.aborted) setSkills([])
+    } finally {
+      if (pending.current === request) pending.current = null
+    }
+  }, [cwd])
+  useEffect(() => {
+    setSkills([])
+    void refreshSkills()
+    return () => {
+      pending.current?.abort()
+      pending.current = null
+    }
+  }, [refreshSkills])
+  const insertSkill = (name: string) => {
+    const area = textarea.current
+    if (!area) return
+    const start = area.selectionStart ?? area.value.length
+    const end = area.selectionEnd ?? start
+    const before = area.value.slice(0, start)
+    const after = area.value.slice(end)
+    const lead = before && !/\s$/.test(before) ? ' ' : ''
+    const token = lead + '/skill:' + name + ' '
+    const value = before + token + after
+    area.value = value
+    sessionStorage.setItem(key, value)
+    const cursor = before.length + token.length
+    area.focus()
+    area.setSelectionRange(cursor, cursor)
+  }
   return (
     <form
       className="lm-write"
@@ -103,7 +151,32 @@ function MailEditor({
         </button>
       </div>
       {children}
+      <div className="lm-address">
+        <span>Skill</span>
+        <select
+          aria-label="Skill reference"
+          onFocus={refreshSkills}
+          value=""
+          onChange={(event) => {
+            const select = event.currentTarget
+            const name = select.value
+            if (name) insertSkill(name)
+            select.value = ''
+          }}
+        >
+          <option value="">{skills.length ? 'Insert skill…' : 'No skills found'}</option>
+          {skills.map((name) => (
+            <option key={name} value={name}>
+              /skill:{name}
+            </option>
+          ))}
+        </select>
+        <small style={{ color: 'var(--text-muted)' }}>
+          <code>/skill:&lt;name&gt;</code> inserts skill instructions
+        </small>
+      </div>
       <textarea
+        ref={textarea}
         name="message"
         required
         rows={replyTo ? 4 : 12}
@@ -602,6 +675,7 @@ export function Kanban({
                 close={() => compose(false)}
                 t={t}
                 disabled={!current}
+                cwd={current?.path ?? target}
                 send={(text, fields) =>
                   current
                     ? run({ action: 'send', text, cwd: current.path, branch: current.branch, ...fields })
@@ -1093,6 +1167,7 @@ function RunView({
                 t={t}
                 close={() => setReplying(false)}
                 send={reply}
+                cwd={j.cwd}
               />
             ) : (
               <button className="lm-reply" onClick={() => setReplying(true)}>

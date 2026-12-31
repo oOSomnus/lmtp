@@ -23,6 +23,14 @@ mkdirSync(join(home, 'agent'))
 writeFileSync(join(home, 'agent/models.json'), JSON.stringify(models))
 execFileSync('git', ['init', '-q', '-b', 'main', project])
 writeFileSync(join(home, 'config.json'), JSON.stringify({ compaction: 'pi', pstack: false }))
+process.env.LMTP_HOME = home
+const { workspace } = await import('../dist/src/pstack.js')
+function addSkill(name) {
+  const folder = join(workspace(project), 'skills', name)
+  mkdirSync(folder, { recursive: true })
+  writeFileSync(join(folder, 'SKILL.md'), `---\nname: ${name}\ndescription: Browser fixture\n---\nCheck this.`)
+}
+addSkill('project-check')
 const socket = createServer()
 await new Promise((resolve) => socket.listen(0, '127.0.0.1', resolve))
 const port = socket.address().port
@@ -130,6 +138,9 @@ try {
   await navigate('board')
   await page.locator('.lm-new-job').click()
   assert.equal(await pane.locator('[name=title]').count(), 0)
+  const picker = pane.getByLabel('Skill reference')
+  await picker.selectOption('project-check')
+  assert.equal(await pane.locator('textarea').inputValue(), '/skill:project-check ')
   const original = 'Local board test\n\nOriginal message'
   await pane.locator('textarea').fill(original)
   assert.equal(await pane.locator('.lm-mailbox').count(), 0)
@@ -169,6 +180,11 @@ try {
     'open thread read receipt',
   )
   if (process.env.LMTP_SCREENSHOT) await page.screenshot({ path: '/tmp/lmtp-board.png' })
+  addSkill('reply-check')
+  await pane.locator('.lm-reply').click()
+  await picker.selectOption('reply-check')
+  assert.equal(await pane.locator('.lm-run textarea').inputValue(), '/skill:reply-check ')
+  await pane.locator('.lm-write-title button').click()
   await navigate('memory')
   await pane.locator('.lm-memory').waitFor()
   await pane.getByText(/Hindsight/).first().waitFor()

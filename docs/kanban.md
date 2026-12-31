@@ -14,6 +14,16 @@ The board lists registered projects together. Press `Ctrl+P` to search projects,
 
 In **Send**, paste a request, use Enter for new lines and Ctrl+S to send. Esc focuses the sent list. Use ↑↓ and Enter for details, `n` to compose, `r` to add instructions, `c` to cancel or `t` to retry a failed or cancelled request.
 
+## Workflows and plans
+
+Task mail checks the selected directory for project guidance, manifests, test directories and CI configuration. For Node.js projects it also lists common check script names. The operator inspects relevant files and adapts or combines Poteto playbooks. Use `/poteto-mode` in chat for the same analysis.
+
+For example, a bug fix starts with a reproduction and ends with a regression check. Performance work starts with a baseline. To request a plan alone, write “Plan only. Do not change the code.”
+
+Open **Tasks** to see the workflow and acceptance checks on the root task. Phases can have owners and prerequisites. The operator can save larger plans as Markdown outside the checkout. Expect a recommendation and a question when a choice affects scope or acceptance.
+
+Reports follow your language preference or the language of your latest substantive request. The operator can report milestones and blockers at any time. After at least 24 tool calls and two minutes without a public update, the operator gets a reminder. It can skip the update if nothing significant changed.
+
 ## Track progress
 
 The web workspace opens in **Inbox** with one thread per task that has received mail. Until the first incoming message, find your request in **Sent** or **Board**. The badge counts unread messages. **Sent** sorts threads by your latest outgoing message. **Progress** shows your original request, public operator reports and correspondence. Each snapshot includes up to 50 reports. Load older reports at the top of the thread. The browser remembers your last tab per task for the current session. Select **Reply** to continue the thread or **Timeline** to inspect tool calls and worker messages. **Board** stacks the status groups vertically.

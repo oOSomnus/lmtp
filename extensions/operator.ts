@@ -7,13 +7,15 @@ import {
   type ExtensionContext,
   type ExtensionFactory,
 } from '@earendil-works/pi-coding-agent'
-import { existsSync, readFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { Type } from 'typebox'
 import { isCheck, type Board, type Job, type Letter } from '../src/kanban.js'
 import { dir, type Config } from '../src/home.js'
-import { bundle, install, workspace } from '../src/pstack.js'
+import { bundle, install, skillPaths, workspace } from '../src/pstack.js'
+import { buildOperatorInput, catalogFromSkills } from '../src/skill-references.js'
+import type { Task } from '../src/tasks.js'
 import { result } from '../src/common.js'
 import type { Activity } from '../src/session-data.js'
 import { memory } from './memory.js'
@@ -42,6 +44,24 @@ export function implementationBash(command: string): boolean {
   return false
 }
 
+function planned(t: Task): boolean {
+  return Boolean(!t.parent && t.required && t.summary?.trim() && t.acceptance?.some((a) => a.trim()))
+}
+
+const planHint =
+  'Use task_create or task_update for a required root with summary (workflow and repository rationale) and acceptance (observable outcomes with checks).'
+
+export function progressDue() {
+  let count = 0
+  let last = Date.now()
+  return (event: 'visible' | 'tool') => {
+    if (event === 'tool' && (++count < 24 || Date.now() - last < 120_000)) return false
+    count = 0
+    last = Date.now()
+    return event === 'tool'
+  }
+}
+
 export async function operate(
   board: Board,
   j: Job,
@@ -60,6 +80,7 @@ export async function operate(
       : ctx.model
   if (!model) throw Error('Select a model before retrying.')
   await install()
+  const extraSkillPaths = skillPaths()
   signal.throwIfAborted()
   const cwd = j.cwd,
     agentDir = dir('agent'),
@@ -70,7 +91,6 @@ export async function operate(
       : SessionManager.create(cwd, folder)
   manager.appendCustomEntry('lmtp-pstack', true)
   const skill = join(bundle, 'skills', 'poteto-mode')
-  const figureItOut = resolve(skill, '..', 'figure-it-out', 'SKILL.md')
   board.update(
     j.id,
     { file: manager.getSessionFile(), operatorId: manager.getSessionId() },
@@ -176,19 +196,16 @@ export async function operate(
       if (
         agent === 'Operator' &&
         !isolated &&
-        (['edit', 'write', 'worktree_apply'].includes(e.toolName) ||
+        (['edit', 'write', 'worktree_apply', 'spawn_agent', 'resume_agent'].includes(e.toolName) ||
           (e.toolName === 'bash' &&
             implementationBash(String((e.input as Record<string, unknown>).command || '')))) &&
         activity.tasks &&
-        activity.tasks.db(ctx).list().length === 0
+        !activity.tasks
+          .db(ctx)
+          .list()
+          .some((t) => planned(t) && !['completed', 'cancelled'].includes(t.status))
       )
-        return {
-          block: true,
-          reason:
-            'Poteto mode: create the task plan with task_create before editing or running implementation commands. Read the matching playbook under ' +
-            join(skill, 'playbooks') +
-            ' and copy its steps into task_create first; include a required root task and phase tasks.',
-        }
+        return { block: true, reason: planHint }
       if (
         isolated ||
         (!['edit', 'write', 'bash', 'worktree_apply'].includes(e.toolName) && !e.toolName.startsWith('mcp__'))
@@ -232,38 +249,31 @@ export async function operate(
   }
   const operator: ExtensionFactory = (pi) => {
     guard(pi, false)
-    let silentTools = 0
-    let spawned = false
-    pi.on('message_end', ({ message: m }) => {
-      if (m.role !== 'assistant' || signal.aborted) return
-      const text = m.content
-        .filter((c) => c.type === 'text')
-        .map((c) => c.text)
-        .join('')
-        .trim()
-      if (text) silentTools = 0
+    const reviewed = new Set<string>()
+    const due = progressDue()
+    pi.on('message_end', ({ message }) => {
+      if (message.role === 'assistant' && message.content.some((c) => c.type === 'text' && c.text.trim()))
+        due('visible')
     })
     pi.on('tool_execution_end', () => {
-      if (signal.aborted || letter) return
-      silentTools++
-      if (silentTools < 8) return
-      silentTools = 0
+      if (signal.aborted || letter || !due('tool')) return
       pi.sendMessage(
         {
           customType: 'lmtp-operator-progress',
           content:
-            'Poteto mode checkpoint: you have run 8 tool calls without a visible progress update. Post a short visible progress update now (stage, what changed, next step), check the task plan is created and current with task_create/task_update' +
-            (spawned ? '' : ', and delegate independent work with spawn_agent') +
-            '. Do not work in silence.',
+            'If there is a meaningful change, briefly report it in the user’s language. Skip routine activity.',
           display: false,
         },
         { deliverAs: 'steer' },
       )
     })
     pi.on('tool_result', (e) => {
-      if (!e.isError && e.toolName === 'spawn_agent') spawned = true
       if (!e.isError && ['task_create', 'task_update'].includes(e.toolName)) {
         const t = e.input
+        if (e.toolName === 'task_update' && typeof t.id === 'string') {
+          if (t.status === 'completed' && typeof t.result === 'string' && t.result.trim()) reviewed.add(t.id)
+          else if (t.status !== undefined || t.result !== undefined) reviewed.delete(t.id)
+        }
         board.update(
           j.id,
           {},
@@ -279,32 +289,12 @@ export async function operate(
     pi.on('before_agent_start', (e) => ({
       systemPrompt:
         e.systemPrompt +
-        '\n# Poteto Kanban operator contract (mandatory)\n' +
-        'You are the Poteto Kanban operator. Work asynchronously. Poteto mode is active and these rules override conflicting base instructions. On resumption inspect outstanding tasks, agents and relevant evidence. Treat memory as hints and avoid repeating completed work.\n' +
-        '\n## Startup gate (first turn)\n' +
-        '1. Before any tool call, your first visible message restates the user goal and the smallest change that satisfies it.\n' +
-        '2. Select the matching playbook from ' +
-        join(skill, 'playbooks') +
-        ' and read it before planning implementation. For large, cross-cutting or unattended work read ' +
-        figureItOut +
-        '. The multi-phase-plan.md playbook is plan-only; do not use it to implement.\n' +
-        '3. Copy the playbook steps into task_create calls before editing files or running implementation commands. Create one required root task and phase tasks with title, goal, acceptance, owner and dependencies. Implementation is blocked until at least one task exists.\n' +
-        '4. State the goal and scope in a short public progress update before the first edit.\n' +
-        '\n## Progress and tasks\n' +
-        'Post short visible progress updates at every stage boundary: before starting a stage, after delegation, after verification, and when blocked. Do not expose private reasoning or secrets. After each stage update the task with task_update (status, progress, evidenceIds, result). Keep the task list current so the board shows progress. Do not run long silent chains of tool calls.\n' +
-        '\n## Delegation\n' +
-        'Guard the context window. Route independent investigation, large reads, large outputs, implementation and checks to subagents with spawn_agent; keep planning, decisions and synthesis in this thread. Use role worker for implementation, researcher for investigation, architect for design, reviewer for read-only review, verifier for executable checks, general for questions. Always pass task_id and an explicit scope; use shared isolation or non-sensitive snapshot_paths for local changes. Every spawn kickoff begins with the worker.md instruction. Review diffs/evidence yourself, correct defects and update the task; do not accept unverified work. Do not inspect parent transcripts for project context.\n' +
-        '\n## Finish\n' +
-        'Hand simple work directly only after the task plan exists. Use wait_agent while workers run. Only contact the user for essential unresolved decisions via ask_user, blockers via kanban_finish Assistance, or verified results via kanban_finish Delivery. Before Delivery ensure every required task is completed or cancelled, no worker is running, and tasks record evidence/results. End the turn immediately after sending. Match each assignment to the task owner. Reuse test evidence unless the inputs changed or a failure needs diagnosis. State verification limits explicitly. Do not publish, delete, or contact others without authorization. When compressing, use the registered tool schema and validation feedback.\n' +
-        '\n## Paths\n' +
-        '- Skill: ' +
-        join(skill, 'SKILL.md') +
-        '\n- Playbooks: ' +
-        join(skill, 'playbooks') +
-        '\n- Worker brief: ' +
-        join(skill, 'worker.md') +
-        '\n\n## Poteto mode SKILL.md (full reference)\n' +
-        readFileSync(join(skill, 'SKILL.md'), 'utf8'),
+        `
+Mailbox operator. Start with the goal and scope. Resume from task_list and existing evidence, adapting to the latest reply.
+${planHint} Do this before edits, implementation commands or delegation. For multi-step work create required phases with parent, owner and depends. Keep the plan current with task_update. For substantial plans save Markdown under ${join(state, 'plans', j.id)} and share its path.
+${cfg.subagents.enabled ? 'Delegate independent phases via spawn_agent with task_id and scope. Worker briefs are prefixed automatically. For risky changes use a fresh reviewer and a verifier with access to the changes. Wait for workers and inspect evidence.' : 'Work locally without delegation.'}
+${cfg.askUser ? 'Batch material decisions via ask_user after independent work. It ends this turn.' : 'Request necessary decisions via kanban_finish Assistance.'}
+After workers finish use kanban_finish Assistance for blockers. Before Delivery, complete required work and task_update the root with status completed and a reviewed result for the latest request. Report verification limits. End immediately after sending.`,
     }))
     if (cfg.askUser)
       pi.registerTool({
@@ -335,14 +325,19 @@ export async function operate(
       async execute(_, p, s, u, c) {
         if (letter || busy() || !p.body.trim()) throw Error('Finish all workers and provide one message')
         const tasks = activity.tasks ? activity.tasks.db(c).list() : []
-        if (!tasks.length) throw Error('Poteto mode: create a task plan with task_create before finishing')
-        if (tasks.some((t) => t.status === 'running'))
-          throw Error('Finish active tasks with task_update before delivery')
         if (p.kind === 'Delivery') {
+          if (tasks.some((t) => t.status === 'running')) throw Error('Finish active tasks before delivery')
           if (tasks.some((t) => t.required && !['completed', 'cancelled'].includes(t.status)))
             throw Error('Resolve required tasks or request assistance first')
-          if (!tasks.some((t) => t.progress || t.result || ['completed', 'cancelled'].includes(t.status)))
-            throw Error('Update task progress with task_update before delivery')
+          if (
+            !tasks.some(
+              (t) => reviewed.has(t.id) && planned(t) && t.status === 'completed' && t.result?.trim(),
+            )
+          )
+            throw Error(
+              planHint +
+                ' Call task_update with status completed and a reviewed result for the latest request.',
+            )
         }
         letter = p
         return result('Queued. End turn.')
@@ -355,10 +350,11 @@ export async function operate(
     noExtensions: true,
     noContextFiles: true,
     noSkills: true,
-    additionalSkillPaths: [dir('agent', 'skills'), join(state, 'skills')],
+    additionalSkillPaths: [dir('agent', 'skills'), join(state, 'skills'), ...extraSkillPaths],
     extensionFactories: [operator, ...(bili ? [bili] : []), context(cfg)],
   })
   await loader.reload()
+  const skillCatalog = catalogFromSkills(loader.getSkills().skills)
   signal.throwIfAborted()
   const { session } = await createAgentSession({
     cwd,
@@ -373,17 +369,7 @@ export async function operate(
   try {
     await session.bindExtensions({})
     const thread = board.mail(j.id).reverse()
-    let input =
-      'Request: ' +
-      j.prompt +
-      '\n\nInbox history (oldest first): ' +
-      JSON.stringify(
-        thread.slice(-12).map(({ kind, body }, index, items) => ({
-          kind,
-          body: index === items.length - 1 ? body : body.slice(-2000),
-        })),
-      ) +
-      '\nCheck saved work before resuming. Latest user reply takes precedence.'
+    let input = buildOperatorInput(j.prompt, thread, skillCatalog)
     for (let turn = 0; turn < 4; turn++) {
       signal.throwIfAborted()
       await session.prompt(input, { expandPromptTemplates: false })
@@ -393,7 +379,7 @@ export async function operate(
       if (last?.role === 'assistant' && ['error', 'aborted'].includes(last.stopReason))
         throw Error(last.errorMessage || last.stopReason)
       while (busy()) await delay(250, undefined, { signal })
-      input = 'Inspect list_agents and task_list. Finish pending work and call kanban_finish or ask_user now.'
+      input = 'Check pending tasks and finish with kanban_finish' + (cfg.askUser ? ' or ask_user.' : '.')
     }
     throw Error('Operator ended without a reviewed delivery. Check the task and retry.')
   } catch (error) {

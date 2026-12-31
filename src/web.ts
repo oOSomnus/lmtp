@@ -2,7 +2,7 @@ import { gitPanel } from './web-git.js'
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent'
 import { configuration, dir } from './home.js'
 import { join } from 'node:path'
-import { workspace } from './pstack.js'
+import { skillPaths as pstackSkillPaths, workspace } from './pstack.js'
 
 type Input = {
   id: string
@@ -68,6 +68,13 @@ export async function dispatch(session: string, name: string, input: Input) {
   return (await handler(input)) ?? null
 }
 let routed = false
+function skillRoots(state: string, pstack: boolean) {
+  const readOnlyRoots = pstack ? pstackSkillPaths() : []
+  return { additionalSkillPaths: [join(state, 'skills'), ...readOnlyRoots], readOnlyRoots }
+}
+export async function skillPaths(cwd: string) {
+  return skillRoots(workspace(cwd), configuration().pstack)
+}
 export async function resources(cwd: string, trusted?: (target: string) => boolean) {
   const { plugins } = await import('./plugins.js')
   const cfg = configuration()
@@ -81,7 +88,7 @@ export async function resources(cwd: string, trusted?: (target: string) => boole
   const factories = await plugins(cfg, false, state, trusted)
   return {
     state,
-    skills: [dir('agent', 'skills'), join(state, 'skills')],
+    skills: [dir('agent', 'skills'), ...skillRoots(state, cfg.pstack).additionalSkillPaths],
     factories: factories.map((ext) => ({
       ...ext,
       factory: async (pi: ExtensionAPI) => {

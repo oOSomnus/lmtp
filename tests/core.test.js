@@ -297,7 +297,7 @@ test('search uses model first and falls back on failure, missing citations or un
   await assert.rejects(page(new URL('http://127.0.0.1'), new AbortController().signal), /public/)
 })
 test('pstack uses global repository storage, verifies downloads and can be disabled', async (t) => {
-  const { commands, workspace, install, bundle } = await import('../dist/src/pstack.js')
+  const { commands, workspace, install, bundle, skillPaths } = await import('../dist/src/pstack.js')
   const { plugins } = await import('../dist/src/plugins.js')
   assert.equal(commands.size, 65)
   assert.equal(commands.get('poteto-mode'), 'skills/poteto-mode/SKILL.md')
@@ -311,6 +311,16 @@ test('pstack uses global repository storage, verifies downloads and can be disab
   t.mock.method(globalThis, 'fetch', async () => new Response('bad archive'))
   await assert.rejects(install(), /checksum mismatch/)
   assert.equal(existsSync(bundle), false)
+  assert.deepEqual(skillPaths(), [])
+  mkdirSync(join(bundle, 'skills'), { recursive: true })
+  mkdirSync(join(bundle, 'automations', 'benny', 'skills'), { recursive: true })
+  mkdirSync(join(bundle, 'agents'), { recursive: true })
+  assert.deepEqual(skillPaths(), [
+    join(bundle, 'skills'),
+    join(bundle, 'automations', 'benny', 'skills'),
+  ])
+  rmSync(bundle, { recursive: true, force: true })
+  assert.deepEqual(skillPaths(), [])
 })
 
 test('pstack guards generated skill paths for both parent and worker', async () => {
@@ -353,7 +363,10 @@ for (const prompt of ['delegate', 'parallel', 'lookup', 'pstack', 'capacity-prob
       const { bundle, workspace } = await import('../dist/src/pstack.js')
       const cached = join(home, 'pstack', bundle.split('/').at(-1), 'skills', 'poteto-mode')
       mkdirSync(cached, { recursive: true })
-      writeFileSync(join(cached, 'SKILL.md'), '---\nname: poteto-mode\n---\nmode fixture')
+      writeFileSync(
+        join(cached, 'SKILL.md'),
+        '---\nname: poteto-mode\ndescription: pstack mode fixture\n---\nmode fixture',
+      )
       const generated = join(
         home,
         'pstack',
@@ -427,6 +440,7 @@ for (const prompt of ['delegate', 'parallel', 'lookup', 'pstack', 'capacity-prob
       assert.match(tool.content, /source https:\/\/example.com/)
     } else if (prompt === 'pstack') {
       assert.match(raw, /mode fixture/)
+      assert.match(raw, /pstack mode fixture/)
       assert.match(raw, /delegate this/)
       assert.match(raw, /global verification fixture/)
       const child = requests.find((r) => r.names.includes('send_message') && !r.names.includes('spawn_agent'))

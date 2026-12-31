@@ -12,6 +12,7 @@ import { Board, branchAt, type Job, sanitize } from './kanban.js'
 import { dir } from './home.js'
 import { git } from './repository.js'
 import { repositoryId } from './worktrees.js'
+import { loadSkillCatalog, validateSkillReferences } from './skill-references.js'
 
 export function project(path: string) {
   if (!isAbsolute(path) || !statSync(path).isDirectory()) throw Error('Select an existing project directory')
@@ -120,7 +121,8 @@ export class Boards {
   }
   reply(id: string, text: string, revision: number, defer = false) {
     const board = this.board(id)
-    this.trustedProject(board.get(id).cwd)
+    const cwd = this.trustedProject(board.get(id).cwd)
+    if (text.includes('/skill:')) validateSkillReferences(text, loadSkillCatalog(cwd))
     board.reply(id, text, revision, defer)
   }
   cancel(id: string) {
@@ -184,8 +186,9 @@ export class Boards {
   }
   send(text: string, path = this.cwd, model?: string, expected?: string, effort?: Job['effort']) {
     if (!text.trim()) throw Error('Empty request')
-    const cwd = this.trustedProject(path),
-      b = this.add(cwd),
+    const cwd = this.trustedProject(path)
+    if (text.includes('/skill:')) validateSkillReferences(text, loadSkillCatalog(cwd))
+    const b = this.add(cwd),
       id = crypto.randomUUID()
     if (expected !== undefined && expected !== branchAt(cwd))
       throw Error('Branch changed. Refresh the project.')

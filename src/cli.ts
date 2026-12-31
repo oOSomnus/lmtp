@@ -78,9 +78,18 @@ if (process.stdin.isTTY && process.stdout.isTTY) {
 }
 const { plugins } = await import('./plugins.js')
 const factories = web ? [] : await plugins(cfg, showStartup)
-const flags = ['--no-context-files', '--no-skills', '--skill', dir('agent', 'skills')]
+const agentSkills = dir('agent', 'skills')
+const flags = ['--no-context-files', '--no-skills', '--skill', agentSkills]
+const skillDirs = new Set([agentSkills])
+const addSkills = (...paths: string[]) => {
+  for (const path of paths) {
+    if (skillDirs.has(path)) continue
+    skillDirs.add(path)
+    flags.push('--skill', path)
+  }
+}
 if (cfg.pstack || cfg.skillCreator || cfg.teamKit) {
-  const { bundle, workspace } = await import('./pstack.js')
+  const { bundle, workspace, skillPaths } = await import('./pstack.js')
   const state = workspace(process.cwd())
   process.env.LMTP_WORKSPACE = state
   if (cfg.teamKit) process.env.LMTP_TEAM_KIT = (await import('../extensions/team-kit.js')).kit
@@ -88,7 +97,8 @@ if (cfg.pstack || cfg.skillCreator || cfg.teamKit) {
     process.env.LMTP_PSTACK_BUNDLE = bundle
     process.env.LMTP_PSTACK = state
   }
-  if (cfg.pstack || cfg.skillCreator) flags.push('--skill', join(state, 'skills'))
+  if (cfg.pstack || cfg.skillCreator) addSkills(join(state, 'skills'))
+  if (cfg.pstack) addSkills(...skillPaths())
 }
 const command = ['install', 'remove', 'update', 'list', 'config', 'self-update'].includes(args[0])
 const report = console.error

@@ -73,6 +73,12 @@ export const commands = new Map([
   ...['poteto-agent', 'comment-sicko'].map((name) => [name, join('agents', name + '.md')] as const),
 ])
 
+export function skillPaths() {
+  return [join(bundle, 'skills'), join(bundle, 'automations', 'benny', 'skills')].filter((path) =>
+    existsSync(path),
+  )
+}
+
 export function workspace(cwd: string) {
   const id = repositoryId(cwd)
   const state = dir('workspaces', id)

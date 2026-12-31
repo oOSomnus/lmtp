@@ -14,6 +14,15 @@ import termios
 import time
 
 
+proof = os.environ.get("LMTP_PTY_EVIDENCE")
+
+
+def record(event, **data):
+    if proof:
+        with (Path(proof) / "trace.jsonl").open("a") as log:
+            print(json.dumps(dict(event=event, time=time.time(), **data), ensure_ascii=False), file=log)
+
+
 def exercise(root):
     # Keep the offline fixture independent of the caller's Pi trust settings.
     for name in list(os.environ):
@@ -35,8 +44,10 @@ def exercise(root):
     stub.chmod(0o700)
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 110, 0, 0))
+    command = ["node", "--import", base / "tests/mock.js", base / "dist/src/cli.js", "--model", "mock/test"]
+    record("launch", command=list(map(str, command)), scratch=str(root))
     proc = subprocess.Popen(
-        ["node", "--import", base / "tests/mock.js", base / "dist/src/cli.js", "--model", "mock/test"],
+        command,
         cwd=project, stdin=slave, stdout=slave, stderr=slave,
         env=dict(os.environ, HOME=str(root), LMTP_HOME=str(home), TERM="xterm-256color", PATH=str(root) + ":" + os.environ["PATH"]),
     )
@@ -50,6 +61,7 @@ def exercise(root):
                 output.extend(os.read(master, 65536))
 
     def send(text):
+        record("input", keys=text, offset=len(output))
         os.write(master, text.encode())
         read(0.25)
 
@@ -73,6 +85,7 @@ def exercise(root):
         wait_for(lambda: b"Defaults and role overrides" in output)
         send("\r")
         wait_for(lambda: b"Max agents" in output)
+        record("ready", screen="Max agents", pid=proc.pid)
         send("\x1b")
         send("\x1b")
         send("ask-probe")
@@ -88,6 +101,7 @@ def exercise(root):
         wait_for(lambda: len(messages()) >= 4)
         answers = json.loads(messages()[3])["answers"]
         assert answers == [{"selected": ["Postgres"]}, {"selected": ["A", "B"]}, {"selected": [], "custom": "ok"}]
+        record("answers", answers=answers)
         send("/loop 10s loop-probe")
         send("\r")
         wait_for(lambda: "loop-1 run 2" in str(messages()))
@@ -95,6 +109,7 @@ def exercise(root):
         send("\r")
         read(11)
         assert str(messages()).count("loop-probe") == 2
+        record("loop", runs=2, quiet_seconds=11)
         subprocess.run(["node", "--input-type=module", "-e", """
             import { bundle } from './dist/src/pstack.js'
             import { mkdirSync, writeFileSync } from 'node:fs'
@@ -115,6 +130,9 @@ def exercise(root):
         send("\r")
         send("\t")
         wait_for(lambda: b"Board verified delivery" in output)
+        for key in ("r", "board-followup", "\x13"):
+            send(key)
+        wait_for(lambda: b"Board revised delivery" in output)
         send("\x1b")
         for key in ("/poteto-kanban", "\r", "board-failure", "\x13", "\t"):
             send(key)
@@ -127,6 +145,11 @@ def exercise(root):
         send("\x1b")
         wait_for(lambda: b"1 failed" in output)
         records = [json.loads(line) for line in (home / "requests").read_text().splitlines()]
+        operators = [r for r in records if "kanban_finish" in r["names"]]
+        assert "Offline operator fixture" not in json.dumps(operators)
+        assert any("acceptance" in m["content"] and "task_create" in m["content"]
+                   for r in operators for m in r["messages"] if m["role"] == "tool")
+        assert not (project / "premature.txt").exists()
         workers = [r for r in records if "send_message" in r["names"] and "spawn_agent" not in r["names"]]
         assert [r["model"] for r in workers] == ["test", "test", "review"]
         db = next((home / "kanban").glob("*/kanban.sqlite"))
@@ -135,6 +158,15 @@ def exercise(root):
             assert any(e.get("agent") == "agent-1" and e["kind"] == "assistant" for e in rows), rows
             assert any(e.get("tool") == "spawn_agent" and e["kind"] == "result" for e in rows), rows
             jobs = [json.loads(r[0]) for r in conn.execute("SELECT data FROM jobs")]
+            mail = [(job, json.loads(data)) for job, data in conn.execute("SELECT job,data FROM messages ORDER BY id")]
+            delivery = next(j for j in jobs if j["prompt"].startswith("board-probe"))
+            thread = [letter for job, letter in mail if job == delivery["id"]]
+            assert [letter["kind"] for letter in thread] == ["Question", "Reply", "Delivery", "Reply", "Delivery"], thread
+            assert thread[2]["body"] == "Board verified delivery"
+            assert thread[3]["body"] == "board-followup"
+            assert thread[4]["body"] == "Board revised delivery"
+            record("mailbox", thread=thread, jobs={j["prompt"]: j["status"] for j in jobs},
+                   models=[r["model"] for r in workers], premature_write=(project / "premature.txt").exists())
             assert len(set(j["sessionId"] for j in jobs)) == 2
             for j in jobs:
                 public = list((home / "agent/sessions").glob("**/*" + j["sessionId"] + ".jsonl"))
@@ -163,6 +195,7 @@ def exercise(root):
         for key in ["\x1b[B", "\x1b[B", "\r"]:
             send(key)
         wait_for(lambda: b"starting or busy" in output and b"Back" in output, timeout=5)
+        record("memory", cancelled=True, status="starting or busy")
         print("Verified Kanban delivery, questions, loops, subagents, memory startup progress, cancellation and Settings status")
     finally:
         proc.terminate()
@@ -172,6 +205,9 @@ def exercise(root):
             proc.kill()
             proc.wait()
         os.close(master)
+        if proof:
+            (Path(proof) / "terminal.ansi").write_bytes(output)
+            record("stop", pid=proc.pid, returncode=proc.returncode)
 
 
 with tempfile.TemporaryDirectory(prefix="lmtp-pty-") as folder:
